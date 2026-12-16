@@ -8,9 +8,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ensureSupabaseConfigured } from "../lib/supabase.ts";
-import { generateEmbedding } from "../lib/embeddings.ts";
+import { describeEmbedder, generateEmbedding } from "../lib/embeddings.ts";
 import { retrieveContext } from "../lib/chat.ts";
-import { resolveEmbedModel } from "../lib/ollama.ts";
 
 type Question = { id: string; lang: string; q: string; expect: string[]; set?: string };
 type Row = { id: string; content: string; similarity: number };
@@ -61,7 +60,7 @@ async function main() {
   const answerable = questions.filter((question) => corpus.some((content) => isHit(content, question.expect)));
   const missing = questions.filter((question) => !answerable.includes(question));
 
-  console.log(`Embeddings: ${resolveEmbedModel()} · filas en documents: ${corpus.length} · preguntas: ${questions.length}`);
+  console.log(`Embeddings: ${describeEmbedder()} · filas en documents: ${corpus.length} · preguntas: ${questions.length}`);
   if (missing.length) {
     console.log(`⚠️  ${missing.length} pregunta(s) sin respuesta en la base (se excluyen): ${missing.map((m) => m.id).join(", ")}`);
   }
@@ -122,7 +121,7 @@ async function main() {
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(
       outPath,
-      JSON.stringify({ date: new Date().toISOString(), model: resolveEmbedModel(), rows: corpus.length, summary: summarize(results), results }, null, 2),
+      JSON.stringify({ date: new Date().toISOString(), model: describeEmbedder(), rows: corpus.length, summary: summarize(results), results }, null, 2),
     );
     console.log(`\nResultados guardados en ${outPath}`);
   }
