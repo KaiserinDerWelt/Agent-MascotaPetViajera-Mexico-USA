@@ -3,6 +3,8 @@ import { Box, Typography, TextField, Button, Paper } from "@mui/material";
 import senasicaLogo from "./assets/senasica-logo.png";
 import { answerQueryWithMetadata, type AnswerSource } from "../lib/chat";
 import type { HistoryTurn } from "../lib/scope";
+import { useLanguage } from "./i18n/useLanguage";
+import LanguageToggle from "./i18n/LanguageToggle";
 
 interface Message {
   user?: string;
@@ -11,11 +13,11 @@ interface Message {
   outOfScope?: boolean;
 }
 
-const SOURCE_LABELS: Record<AnswerSource, { text: string; color: string } | null> = {
-  model: { text: "Respuesta generada con modelo", color: "#0f766e" },
-  evidence: { text: "Respuesta basada en evidencia (modelo no disponible)", color: "#8a5b00" },
-  guardrail: null,
-  error: { text: "Servicio no disponible", color: "#b91c1c" },
+const SOURCE_COLORS: Record<AnswerSource, string> = {
+  model: "#0f766e",
+  evidence: "#8a5b00",
+  guardrail: "#6b7280",
+  error: "#b91c1c",
 };
 
 /** Last turns of the conversation, so Justino understands follow-up questions. */
@@ -30,6 +32,7 @@ function ChatUI(): ReactElement {
   const [input, setInput] = useState<string>("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
+  const { lang, t } = useLanguage();
 
   const handleSend = async () => {
     if (!input.trim() || loading) return;
@@ -41,13 +44,13 @@ function ChatUI(): ReactElement {
     setLoading(true);
 
     try {
-      const result = await answerQueryWithMetadata(userMessage, history);
+      const result = await answerQueryWithMetadata(userMessage, history, { lang });
       setMessages((prev) => [
         ...prev,
         { agent: result.answer, source: result.source, outOfScope: result.scope.kind === "out_of_scope" },
       ]);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Error al consultar a Justino.";
+      const message = error instanceof Error ? error.message : t.genericError;
       setMessages((prev) => [...prev, { agent: message, source: "error" }]);
     } finally {
       setLoading(false);
@@ -57,10 +60,13 @@ function ChatUI(): ReactElement {
   return (
     <Box sx={{ maxWidth: 600, margin: "auto", padding: 3 }}>
       <Box sx={{ display: "flex", alignItems: "center", mb: 2 }}>
-        <img src={senasicaLogo} alt="SENASICA Logo" style={{ height: 60, marginRight: 16 }} />
-        <h2>Agente Justino 🐶</h2><br></br>
+        <img src={senasicaLogo} alt={t.logoAlt} style={{ height: 60, marginRight: 16 }} />
+        <h2>{t.appTitle}</h2>
+        <Box sx={{ ml: "auto" }}>
+          <LanguageToggle />
+        </Box>
       </Box>
-      <Box> <p style={{ marginLeft: "auto", fontStyle: "italic" }}>Tu asistente virtual de transporte de perros en SENASICA</p></Box>
+      <Box> <p style={{ marginLeft: "auto", fontStyle: "italic" }}>{t.tagline}</p></Box>
 
       <Paper
         sx={{
@@ -100,15 +106,14 @@ function ChatUI(): ReactElement {
                 }}
               >
                 <Typography variant="body2" sx={{ fontWeight: 700, mb: 0.5, opacity: isUser ? 0.9 : 1 }}>
-                  {isUser ? "Tú" : "Justino"}
+                  {isUser ? t.you : t.justino}
                 </Typography>
                 <Typography variant="body2" sx={{ lineHeight: 1.5 }}>
                   {text}
                 </Typography>
                 {!isUser && msg.source && (() => {
-                  const label = msg.outOfScope
-                    ? { text: "Fuera del alcance de Justino", color: "#6b7280" }
-                    : SOURCE_LABELS[msg.source];
+                  const labelText = msg.outOfScope ? t.outOfScope : t.sourceLabels[msg.source];
+                  const label = labelText ? { text: labelText, color: msg.outOfScope ? SOURCE_COLORS.guardrail : SOURCE_COLORS[msg.source] } : null;
                   return label ? (
                     <Typography
                       variant="caption"
@@ -124,7 +129,7 @@ function ChatUI(): ReactElement {
         })}
         {loading && (
           <Typography variant="body2" sx={{ fontStyle: "italic", opacity: 0.7 }}>
-            Justino está olfateando la respuesta… 🐾
+            {t.thinking}
           </Typography>
         )}
       </Paper>
@@ -140,10 +145,10 @@ function ChatUI(): ReactElement {
               void handleSend();
             }
           }}
-          placeholder="Escribe tu consulta..."
+          placeholder={t.inputPlaceholder}
         />
         <Button variant="contained" color="primary" onClick={() => void handleSend()} disabled={loading} sx={{ ml: 1 }}>
-          Enviar
+          {t.send}
         </Button>
       </Box>
     </Box>
