@@ -13,6 +13,7 @@
     "isolatedModules": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
     "types": ["node"]
   },
   "include": ["src", "api", "lib", "scripts", "env.d.ts", "types.d.ts"],
