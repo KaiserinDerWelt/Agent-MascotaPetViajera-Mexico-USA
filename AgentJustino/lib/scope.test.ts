@@ -1,8 +1,8 @@
 // Run with: npm test   (Node 22.6+ runs TypeScript directly)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classifyQuery, scopeReply, SCOPE_REPLIES, type HistoryTurn, type TravelDirection } from "./scope.ts";
-import { buildChatMessages, SYSTEM_PROMPT } from "./prompt.ts";
+import { classifyQuery, detectDirection, scopeReply, SCOPE_REPLIES, SCOPE_REPLIES_EN, type HistoryTurn, type TravelDirection } from "./scope.ts";
+import { buildChatMessages, SYSTEM_PROMPT, SYSTEM_PROMPT_EN } from "./prompt.ts";
 
 const inScope = [
   "¿Qué necesito para llevar a mi perro de México a Estados Unidos?",
@@ -121,4 +121,56 @@ test("an answer to Justino's greeting question is in scope, with the trip direct
 
 test("a bare direction without Justino's question stays out of scope", () => {
   assert.equal(classifyQuery("de México a Estados Unidos", []).kind, "out_of_scope");
+});
+
+// ---------------------------------------------------------------------------
+// English version
+// ---------------------------------------------------------------------------
+
+test("English dog travel questions are in scope", () => {
+  for (const question of [
+    "What documents do I need to bring my dog into Mexico?",
+    "I'm driving from Texas to Mexico with my dog, what paperwork do I need?",
+    "Does my puppy need a rabies vaccine to enter the United States?",
+    "Do I need a health certificate for my pet to fly to the US?",
+  ]) {
+    assert.equal(classifyQuery(question).kind, "in_scope", question);
+  }
+  assert.deepEqual(classifyQuery("Can I take my cat to Mexico?"), { kind: "out_of_scope", reason: "other_animal" });
+  assert.deepEqual(classifyQuery("I want to fly to Canada with my dog"), { kind: "out_of_scope", reason: "other_destination" });
+  assert.equal(classifyQuery("What documents do I need to travel to the US?").kind, "out_of_scope"); // visa-type
+  assert.equal(classifyQuery("Can I travel to the US with a tourist visa?").kind, "out_of_scope"); // "can" is not "can" (dog)
+});
+
+test("English greetings, thanks and directions", () => {
+  for (const greeting of ["Hello there", "Good morning", "Who are you?", "How can you help me?"]) {
+    assert.equal(classifyQuery(greeting).kind, "greeting", greeting);
+  }
+  assert.equal(classifyQuery("Thanks a lot").kind, "thanks");
+  assert.equal(detectDirection("from Mexico to the US"), "mx_to_us");
+  assert.equal(detectDirection("into Mexico from Texas"), "us_to_mx");
+  const afterGreeting: HistoryTurn[] = [{ role: "assistant", content: SCOPE_REPLIES_EN.greeting }];
+  assert.deepEqual(classifyQuery("from the US to Mexico", afterGreeting), { kind: "in_scope", followUp: true, direction: "us_to_mx" });
+});
+
+test("fixed replies follow the chosen language", () => {
+  const greeting = classifyQuery("Hi");
+  assert.equal(scopeReply(greeting), SCOPE_REPLIES.greeting);
+  assert.equal(scopeReply(greeting, "en"), SCOPE_REPLIES_EN.greeting);
+  assert.equal(scopeReply({ kind: "out_of_scope", reason: "other_animal" }, "en"), SCOPE_REPLIES_EN.other_animal);
+  assert.deepEqual(Object.keys(SCOPE_REPLIES_EN).sort(), Object.keys(SCOPE_REPLIES).sort());
+});
+
+test("the English prompt answers in English from Spanish references", () => {
+  const messages = buildChatMessages("[1] texto en español", "Does my dog need a rabies vaccine?", [], "en");
+  assert.equal(messages[0].content, SYSTEM_PROMPT_EN);
+  assert.match(SYSTEM_PROMPT_EN, /Answer in English/);
+  assert.match(SYSTEM_PROMPT_EN, /translate it faithfully/);
+  for (const reply of [SCOPE_REPLIES_EN.other_animal, SCOPE_REPLIES_EN.other_destination, SCOPE_REPLIES_EN.off_topic]) {
+    assert.ok(SYSTEM_PROMPT_EN.includes(reply));
+  }
+  assert.match(messages.at(-1)!.content, /^Reference information \(in Spanish\):/);
+  assert.match(messages.at(-1)!.content, /Answer in English\.$/);
+  // Spanish stays the default, so the LoRA prompt format is unchanged.
+  assert.equal(buildChatMessages("ctx", "pregunta")[0].content, SYSTEM_PROMPT);
 });
