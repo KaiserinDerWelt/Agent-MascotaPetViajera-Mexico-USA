@@ -1,6 +1,7 @@
 import { Box, Typography, keyframes } from "@mui/material";
 import { BrandMark } from "./BrandMark";
 import { tokens } from "../theme";
+import { useLanguage } from "../i18n/useLanguage";
 
 const bounce = keyframes`
   0%, 80%, 100% { opacity: 0.3; transform: translateY(0); }
@@ -8,6 +9,7 @@ const bounce = keyframes`
 `;
 
 export default function TypingIndicator() {
+  const { t } = useLanguage();
   return (
     <Box role="status" sx={{ display: "flex", gap: 1.5, alignItems: "center" }}>
       <BrandMark size={28} />
@@ -25,7 +27,7 @@ export default function TypingIndicator() {
           />
         ))}
       </Box>
-      <Typography sx={{ fontSize: 14, color: tokens.slate }}>Justino está olfateando la respuesta…</Typography>
+      <Typography sx={{ fontSize: 14, color: tokens.slate }}>{t.thinking}</Typography>
     </Box>
   );
 }

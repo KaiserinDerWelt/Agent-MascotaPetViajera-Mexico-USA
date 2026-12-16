@@ -6,12 +6,15 @@ import "@fontsource-variable/inter";
 import "./index.css";
 import App from "./App";
 import theme from "./theme";
+import LanguageProvider from "./i18n/LanguageProvider";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <ThemeProvider theme={theme}>
       <CssBaseline />
-      <App />
+      <LanguageProvider>
+        <App />
+      </LanguageProvider>
     </ThemeProvider>
   </React.StrictMode>
 );

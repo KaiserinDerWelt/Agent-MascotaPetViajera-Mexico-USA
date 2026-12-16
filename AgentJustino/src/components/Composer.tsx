@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Box, IconButton, InputBase, Typography } from "@mui/material";
 import { tokens } from "../theme";
+import { useLanguage } from "../i18n/useLanguage";
 
 interface ComposerProps {
   onSend: (text: string) => void;
@@ -9,6 +10,7 @@ interface ComposerProps {
 
 export default function Composer({ onSend, disabled }: ComposerProps) {
   const [value, setValue] = useState("");
+  const { t } = useLanguage();
   const canSend = value.trim().length > 0 && !disabled;
 
   const submit = () => {
@@ -54,13 +56,13 @@ export default function Composer({ onSend, disabled }: ComposerProps) {
               submit();
             }
           }}
-          placeholder="Pregúntale a Justino…"
-          inputProps={{ "aria-label": "Tu pregunta para Justino" }}
+          placeholder={t.composerPlaceholder}
+          inputProps={{ "aria-label": t.composerLabel }}
           sx={{ fontSize: 15, py: 1.25 }}
         />
         <IconButton
           type="submit"
-          aria-label="Enviar"
+          aria-label={t.send}
           disabled={!canSend}
           sx={{
             width: 44,
@@ -79,7 +81,7 @@ export default function Composer({ onSend, disabled }: ComposerProps) {
         </IconButton>
       </Box>
       <Typography sx={{ mt: 1.25, textAlign: "center", fontSize: 12, color: tokens.slateMuted }}>
-        Información orientativa. Confirma con SENASICA antes de viajar.
+        {t.disclaimer}
       </Typography>
     </Box>
   );

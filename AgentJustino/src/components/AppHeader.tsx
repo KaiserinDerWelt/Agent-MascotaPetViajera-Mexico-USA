@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import { Box, Button, Link, Typography } from "@mui/material";
 import { BrandMark } from "./BrandMark";
 import { tokens } from "../theme";
+import LanguageToggle from "../i18n/LanguageToggle";
+import { useLanguage } from "../i18n/useLanguage";
 
 interface AppHeaderProps {
   onNewChat: () => void;
@@ -10,6 +12,8 @@ interface AppHeaderProps {
 }
 
 export default function AppHeader({ onNewChat, actions }: AppHeaderProps) {
+  const { t } = useLanguage();
+
   return (
     <Box
       component="header"
@@ -46,11 +50,11 @@ export default function AppHeader({ onNewChat, actions }: AppHeaderProps) {
             borderRadius: 999,
           }}
         >
-          con información de SENASICA
+          {t.headerBadge}
         </Typography>
       </Box>
 
-      <Box component="nav" aria-label="Principal" sx={{ display: "flex", alignItems: "center", gap: { xs: 1.5, sm: 3 } }}>
+      <Box component="nav" aria-label={t.navLabel} sx={{ display: "flex", alignItems: "center", gap: { xs: 1.5, sm: 3 } }}>
         {actions && <Box sx={{ display: { xs: "none", sm: "block" } }}>{actions}</Box>}
         <Link
           href="https://www.gob.mx/senasica"
@@ -59,10 +63,11 @@ export default function AppHeader({ onNewChat, actions }: AppHeaderProps) {
           underline="hover"
           sx={{ fontSize: 14, color: tokens.slate, display: { xs: "none", sm: "inline" } }}
         >
-          Sitio de SENASICA
+          {t.senasicaSite}
         </Link>
+        <LanguageToggle />
         <Button variant="contained" color="secondary" onClick={onNewChat} sx={{ height: 36, px: 1.75 }}>
-          Nueva conversación
+          {t.newChat}
         </Button>
       </Box>
     </Box>

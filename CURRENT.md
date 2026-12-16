@@ -120,6 +120,15 @@ Entry point: `answerQueryWithMetadata(query, history)` in [`lib/chat.ts`](AgentJ
 
 The result carries `source` (`model` | `evidence` | `guardrail` | `error`), `scope`, `usedModel`, `fallback`, `chunkIds` and `model`. Under each reply the chat shows "Respuesta generada con modelo", "Respuesta basada en evidencia (modelo no disponible)", "Fuera del alcance de Justino" or "Servicio no disponible". Greetings have no label.
 
+### 3.0 Languages (Spanish and English)
+
+Justino answers in Spanish (default) or English. The user picks the language with the ES | EN switch in the app header (`src/components/AppHeader.tsx`); the first load uses `?lang=en|es`, then the last choice (localStorage `justino.lang`), then the browser language.
+
+- **UI copy:** every chat string is in [`src/i18n/strings.ts`](AgentJustino/src/i18n/strings.ts); components read it with `useLanguage().t`.
+- **Justino's replies:** `answerQueryWithMetadata(query, history, { lang })`. Fixed replies (`SCOPE_REPLIES` / `SCOPE_REPLIES_EN` in `lib/scope.ts`), failure messages and the extractive fallback follow `lang`. The English system prompt (`SYSTEM_PROMPT_EN` in `lib/prompt.ts`) tells the model to translate the Spanish passages faithfully and keep official document names in Spanish with an English explanation. Spanish stays the default, so the LoRA prompt format is unchanged.
+- **Retrieval stays Spanish:** the SENASICA documents and full-text search are Spanish. [`lib/queryBridge.ts`](AgentJustino/lib/queryBridge.ts) detects English questions (in either UI language) and adds SENASICA's Spanish wording from a small offline glossary before search, e.g. "rabies vaccine" → "rabia vacuna antirrábica". No extra model call. `npm run eval:retrieval` uses the same bridged query; its English rows show the effect.
+- **Fallback answers in English** quote SENASICA's sentences in Spanish and say so.
+
 ### 3.1 Operational scope
 
 **Justino only answers questions about traveling with dogs between Mexico and the USA**, in either direction. Two layers enforce this:

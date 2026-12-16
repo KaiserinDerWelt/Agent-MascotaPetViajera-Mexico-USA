@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 import { Box } from "@mui/material";
 import { answerQueryWithMetadata } from "../lib/chat";
 import type { HistoryTurn } from "../lib/scope";
+import { useLanguage } from "./i18n/useLanguage";
 import ChatMessage, { type Message } from "./components/ChatMessage";
 import Composer from "./components/Composer";
 import TypingIndicator from "./components/TypingIndicator";
@@ -18,6 +19,7 @@ function toHistory(messages: Message[]): HistoryTurn[] {
 function ChatUI(): ReactElement {
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
+  const { lang, t } = useLanguage();
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -35,13 +37,13 @@ function ChatUI(): ReactElement {
     setLoading(true);
 
     try {
-      const result = await answerQueryWithMetadata(userMessage, history);
+      const result = await answerQueryWithMetadata(userMessage, history, { lang });
       setMessages((prev) => [
         ...prev,
         { agent: result.answer, source: result.source, outOfScope: result.scope.kind === "out_of_scope" },
       ]);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Error al consultar a Justino.";
+      const message = error instanceof Error ? error.message : t.genericError;
       setMessages((prev) => [...prev, { agent: message, source: "error" }]);
     } finally {
       setLoading(false);
@@ -70,7 +72,7 @@ function ChatUI(): ReactElement {
         ) : (
           <Box
             component="section"
-            aria-label="Conversación con Justino"
+            aria-label={t.conversationLabel}
             aria-live="polite"
             sx={{ display: "flex", flexDirection: "column", gap: 3 }}
           >

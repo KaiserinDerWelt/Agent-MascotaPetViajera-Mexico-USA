@@ -1,7 +1,9 @@
 // Operational scope guard for Justino.
 // Justino only answers questions about traveling with DOGS between MEXICO and the USA.
 // This runs before any model call, so greetings and off-topic questions need no network.
-// Pure module (no imports) so it can be unit-tested with `node --test`.
+// Pure module (only type imports) so it can be unit-tested with `node --test`.
+
+import type { Lang } from "./language.ts";
 
 export type ScopeKind = "greeting" | "thanks" | "in_scope" | "out_of_scope";
 export type OutOfScopeReason = "other_animal" | "other_destination" | "off_topic";
@@ -32,6 +34,27 @@ export const SCOPE_REPLIES = {
     "¡Guau, eso se sale de mi jardín! 🐶 Yo solo sé de viajes con perritos entre México y Estados Unidos: requisitos, documentos, vacunas y trámites con SENASICA. ¿Tienes alguna duda sobre eso?",
 } as const;
 
+export type ScopeReplyKey = keyof typeof SCOPE_REPLIES;
+
+/** English versions of the fixed replies, same keys and same tone. */
+export const SCOPE_REPLIES_EN: Record<ScopeReplyKey, string> = {
+  greeting:
+    "Woof, hi! 🐶 I'm Justino, a pug who has traveled between Mexico and the United States many times. I help your furry friend travel without surprises: documents, rabies vaccine, inspection at the airport or border, and SENASICA paperwork. Tell me, is your dog going from Mexico to the United States or from the United States to Mexico?",
+  thanks:
+    "You're welcome! I'll be right here wagging my tail 🐾. If anything else comes up about your dog's trip between Mexico and the United States, just ask.",
+  other_animal:
+    "Oh, my nose doesn't reach that far! 🐾 I only know the rules for dogs traveling between Mexico and the United States. For other species, it's best to check directly with SENASICA.",
+  other_destination:
+    "Oops, I don't know that route! 🐾 I only know the way between Mexico and the United States with dogs. For other countries, check with SENASICA and the animal health authority of the destination country.",
+  off_topic:
+    "Woof, that's outside my backyard! 🐶 I only know about traveling with dogs between Mexico and the United States: requirements, documents, vaccines and SENASICA paperwork. Do you have a question about that?",
+};
+
+export const SCOPE_REPLIES_BY_LANG: Record<Lang, Record<ScopeReplyKey, string>> = {
+  es: SCOPE_REPLIES,
+  en: SCOPE_REPLIES_EN,
+};
+
 export function normalize(text: string): string {
   return text
     .toLowerCase()
@@ -48,7 +71,8 @@ function hasAny(text: string, patterns: RegExp[]): boolean {
 
 // Patterns run on normalized text (lowercase, no accents, no punctuation).
 const DOG = [
-  /\b(perr[oa]s?|perrit[oa]s?|perrhij[oa]s?|cachorr[oa]s?|can(es)?|canin[oa]s?|lomito?s?|firulais)\b/,
+  // Not bare "can": it matched English "Can I…?" and turned visa questions into dog questions.
+  /\b(perr[oa]s?|perrit[oa]s?|perrhij[oa]s?|cachorr[oa]s?|canes|canin[oa]s?|lomito?s?|firulais)\b/,
   /\b(dogs?|pupp(y|ies)|canines?)\b/,
   /\b(mascotas?|pets?)\b/, // generic pet: accepted, the agent then answers for dogs
 ];
@@ -71,28 +95,28 @@ const OTHER_COUNTRY = [
 
 const TRAVEL = [
   /\b(viaj\w*|travel\w*|trip|vuel\w*|volar|fly\w*|flight\w*|avion\w*|aerolinea\w*|airline\w*|aeropuerto\w*|airport\w*)\b/,
-  /\b(cruz\w*|cross\w*|frontera\w*|border\w*|garita\w*|aduana\w*|customs|transport\w*|llev\w*|mud\w*|regres\w*|entrar|entrada|salir|salida|ingres\w*)\b/,
+  /\b(cruz\w*|cross\w*|frontera\w*|border\w*|garita\w*|aduana\w*|customs|transport\w*|driv\w*|bring\w*|tak(e|ing)|mov(e|ing)|relocat\w*|enter\w*|entry|arriv\w*|return\w*|llev\w*|mud\w*|regres\w*|entrar|entrada|salir|salida|ingres\w*)\b/,
   /\b(import\w*|export\w*)\b/,
 ];
 
 // Terms specific enough to the animal-health / pet-travel domain on their own.
 const ANIMAL_HEALTH = [
   /\b(senasica|usda|aphis|cdc|oisa|cza|certificado zoosanitario|zoosanitari\w*)\b/,
-  /\b(rabia|antirrabic\w*|rabies|microchip\w*|desparasit\w*|deworm\w*|cartilla de vacunacion|certificado de salud|health certificate|cuarentena|quarantine)\b/,
+  /\b(rabia|antirrabic\w*|rabies|microchip\w*|desparasit\w*|deworm\w*|screwworm\w*|zoosanitary|cartilla de vacunacion|certificado de salud|health certificate|cuarentena|quarantine)\b/,
 ];
 
 // Generic paperwork words: only count when a dog/pet is mentioned ("documentos para viajar a USA" may be a visa question).
 const PAPERWORK = [
-  /\b(requisit\w*|tramit\w*|documentos?|permisos?|certificad\w*|vacun\w*|vaccin\w*|requirements?|paperwork)\b/,
+  /\b(requisit\w*|tramit\w*|documentos?|permisos?|certificad\w*|vacun\w*|vaccin\w*|requirements?|required|paperwork|documents?|permits?|certificates?)\b/,
 ];
 
-const GREETING = /^(hola+|holi|buen[oa]s?( dias| tardes| noches)?|que tal|hey|hi|hello|saludos|buen dia)( justino)?$/;
-const CAPABILITIES = /^(quien eres|que eres|que haces|que puedes hacer|en que me (puedes )?ayudar|ayuda|help|como funcionas|what can you do|who are you)( justino)?$/;
-const THANKS = /^(muchas )?(gracias|grax|thank you|thanks|ok gracias|perfecto gracias|genial gracias)( justino)?$/;
+const GREETING = /^(hola+|holi|buen[oa]s?( dias| tardes| noches)?|que tal|hey|hey there|hi|hi there|hello|hello there|howdy|good (morning|afternoon|evening)|saludos|buen dia)( justino)?$/;
+const CAPABILITIES = /^(quien eres|que eres|que haces|que puedes hacer|en que me (puedes )?ayudar|ayuda|help|como funcionas|what can you do|what do you do|who are you|how can you help( me)?|how does this work)( justino)?$/;
+const THANKS = /^(muchas )?(gracias|grax|thank you|thank you so much|thanks|thanks a lot|thx|ok gracias|perfecto gracias|genial gracias|ok thanks|great thanks)( justino)?$/;
 
 /** Short, vague questions that only make sense as a continuation ("¿y cuánto cuesta?"). */
-const FOLLOW_UP = /^(y |e |tambien |and |what about |entonces |ok |vale |pero )|\b(eso|esto|ese|esa|ahi|alli|lo mismo|that|this|it)\b/;
-const FOLLOW_UP_QUESTION = /\b(cuanto|cuantos|cuantas|cuando|donde|cual|cuales|que mas|costo|cuesta|precio|cobran|tarda|dias|horas|tiempo|vigencia|vigente|edad|meses|necesito|piden|debo|hay que|how much|how long|when|where|which|cost)\b/;
+const FOLLOW_UP = /^(y |e |tambien |and |what about |how about |also |so |but |entonces |ok |vale |pero )|\b(eso|esto|ese|esa|ahi|alli|lo mismo|that|this|it)\b/;
+const FOLLOW_UP_QUESTION = /\b(cuanto|cuantos|cuantas|cuando|donde|cual|cuales|que mas|costo|cuesta|precio|cobran|tarda|dias|horas|tiempo|vigencia|vigente|edad|meses|necesito|piden|debo|hay que|how much|how long|when|where|which|cost|fee|price|days|hours|valid|expire|age|months|do i need|required)\b/;
 
 const MX_PLACE = MX_US[0];
 const US_PLACE = MX_US[1];
@@ -103,8 +127,8 @@ function firstMatch(text: string, pattern: RegExp): { index: number; before: str
   return { index: match.index, before: text.slice(0, match.index).trim().split(" ").pop() ?? "" };
 }
 
-const ORIGIN_WORD = /^(de|desde|vengo|salgo|regreso|from)$/;
-const DESTINATION_WORD = /^(a|hacia|para|rumbo|voy|vamos|to)$/;
+const ORIGIN_WORD = /^(de|desde|vengo|salgo|regreso|from|leaving)$/;
+const DESTINATION_WORD = /^(a|hacia|para|rumbo|voy|vamos|to|into|towards)$/;
 
 /** Which way the trip goes, from wording like "de México a USA", "a Estados Unidos", "vengo de Texas". */
 export function detectDirection(query: string): TravelDirection | undefined {
@@ -188,9 +212,10 @@ export function classifyQuery(query: string, history: HistoryTurn[] = []): Scope
   return { kind: "out_of_scope", reason: "off_topic" };
 }
 
-export function scopeReply(decision: ScopeDecision): string | null {
-  if (decision.kind === "greeting") return SCOPE_REPLIES.greeting;
-  if (decision.kind === "thanks") return SCOPE_REPLIES.thanks;
-  if (decision.kind === "out_of_scope") return SCOPE_REPLIES[decision.reason ?? "off_topic"];
+export function scopeReply(decision: ScopeDecision, lang: Lang = "es"): string | null {
+  const replies = SCOPE_REPLIES_BY_LANG[lang];
+  if (decision.kind === "greeting") return replies.greeting;
+  if (decision.kind === "thanks") return replies.thanks;
+  if (decision.kind === "out_of_scope") return replies[decision.reason ?? "off_topic"];
   return null;
 }

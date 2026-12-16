@@ -2,8 +2,10 @@ import { generateEmbedding } from "./embeddings.ts";
 import { MAX_CHUNK_LENGTH, splitTextIntoChunks, stripPageChrome } from "./chunking.ts";
 import { ensureSupabaseConfigured } from "./supabase.ts";
 import { OllamaError, ollamaChat, readEnv } from "./ollama.ts";
-import { classifyQuery, scopeReply, SCOPE_REPLIES, type HistoryTurn, type ScopeDecision, type TravelDirection } from "./scope.ts";
+import { classifyQuery, scopeReply, SCOPE_REPLIES_BY_LANG, type HistoryTurn, type ScopeDecision, type TravelDirection } from "./scope.ts";
 import { buildChatMessages, type ChatMessage } from "./prompt.ts";
+import { bridgeQuery } from "./queryBridge.ts";
+import { DEFAULT_LANG, type Lang } from "./language.ts";
 import { expandQuery, isDirectoryChunk, keywordQuery, keywordTokens, wantsDirectory } from "./searchTerms.ts";
 
 // ---------------------------------------------------------------------------
@@ -139,12 +141,13 @@ function cleanModelAnswer(answer: string): string {
   return answer
     .replace(/^\s*(respuesta|answer|justino)\s*[:-]\s*/i, "")
     .replace(/\b(seg[uú]n|de acuerdo con|con base en)\s+(el|la)\s+(contexto|informaci[oó]n de referencia)\s*[,:]?\s*/gi, "")
+    .replace(/\b(according to|based on)\s+the\s+(context|reference information|provided documents)\s*[,:]?\s*/gi, "")
     .replace(/[ \t]+/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
 
-const SCOPE_REPLY_SET = new Set<string>(Object.values(SCOPE_REPLIES));
+const SCOPE_REPLY_SET = new Set<string>(Object.values(SCOPE_REPLIES_BY_LANG).flatMap((replies) => Object.values(replies)));
 
 /** "[Title · SENASICA, date] text" → label and text (labels are added by lib/chunking.ts). */
 const CHUNK_LABEL = /^\[([^\]]+)\]\s*/;
@@ -168,9 +171,41 @@ const DIRECTION_PAGES: Record<TravelDirection, RegExp> = {
 /** Long enough for SENASICA's run-on sentences (the key Mexico → US rule is ~480 characters). */
 const MAX_EVIDENCE_SENTENCE = 600;
 
-const DIRECTION_INTROS: Record<TravelDirection, string> = {
-  mx_to_us: "¡Guau! Para viajar con tu perrito de México a Estados Unidos, esto dice SENASICA 🐾:",
-  us_to_mx: "¡Guau! Para entrar con tu perrito a México desde Estados Unidos, esto dice SENASICA 🐾:",
+/** Fixed wording of the extractive answer. The quoted sentences themselves stay in SENASICA's Spanish. */
+const EVIDENCE_TEXT: Record<Lang, {
+  directionIntro: Record<TravelDirection, string>;
+  intro: string;
+  notFound: string;
+  source: string;
+  confirm: string;
+  noDocuments: string;
+}> = {
+  es: {
+    directionIntro: {
+      mx_to_us: "¡Guau! Para viajar con tu perrito de México a Estados Unidos, esto dice SENASICA 🐾:",
+      us_to_mx: "¡Guau! Para entrar con tu perrito a México desde Estados Unidos, esto dice SENASICA 🐾:",
+    },
+    intro: "¡Guau! Esto es lo que encontré con mi olfato en la información de SENASICA 🐾:",
+    notFound:
+      "Olfateé toda mi información de SENASICA y no encontré ese dato 🐾. Para no darte una pista equivocada, confírmalo directamente con SENASICA antes de viajar.",
+    source: "Fuente",
+    confirm: "Antes de viajar, confírmalo con SENASICA para que tu perrito llegue sin contratiempos.",
+    noDocuments:
+      "Todavía no tengo información de SENASICA guardada para responder eso 🐾. Por ahora, consúltalo directamente con SENASICA.",
+  },
+  en: {
+    directionIntro: {
+      mx_to_us: "Woof! To travel with your pup from Mexico to the United States, this is what SENASICA says (quoted in Spanish) 🐾:",
+      us_to_mx: "Woof! To enter Mexico with your pup from the United States, this is what SENASICA says (quoted in Spanish) 🐾:",
+    },
+    intro: "Woof! Here's what my nose found in SENASICA's information (quoted in Spanish) 🐾:",
+    notFound:
+      "I sniffed through all my SENASICA information and couldn't find that 🐾. So I don't send you down the wrong trail, please confirm it directly with SENASICA before you travel.",
+    source: "Source",
+    confirm: "Before you travel, confirm it with SENASICA so your pup arrives without any trouble.",
+    noDocuments:
+      "I don't have SENASICA information saved to answer that yet 🐾. For now, please check directly with SENASICA.",
+  },
 };
 
 /** PDF text loses line breaks: "…de servicio El certificado tendrá…". Split long run-ons before a sentence starter. */
@@ -186,7 +221,8 @@ function splitRunOn(sentence: string): string[] {
  * Extractive answer used when no model is available: the sentences of the retrieved passages that
  * share the most keywords with the question (same Spanish matching as search: stemming + glossary).
  */
-function buildEvidenceAnswer(query: string, matches: RankableMatch[], direction?: TravelDirection): string {
+function buildEvidenceAnswer(query: string, matches: RankableMatch[], direction?: TravelDirection, lang: Lang = DEFAULT_LANG): string {
+  const text = EVIDENCE_TEXT[lang];
   const queryKeys = new Set(keywordTokens(expandQuery(query)));
   const seen = new Set<string>();
 
@@ -221,17 +257,17 @@ function buildEvidenceAnswer(query: string, matches: RankableMatch[], direction?
     .slice(0, 3);
 
   if (!chosen.length) {
-    return "Olfateé toda mi información de SENASICA y no encontré ese dato 🐾. Para no darte una pista equivocada, confírmalo directamente con SENASICA antes de viajar.";
+    return text.notFound;
   }
 
   const sources = [...new Set(chosen.map((entry) => entry.label).filter(Boolean))];
 
   return [
-    direction ? DIRECTION_INTROS[direction] : "¡Guau! Esto es lo que encontré con mi olfato en la información de SENASICA 🐾:",
+    direction ? text.directionIntro[direction] : text.intro,
     ...chosen.map((entry) => `• ${entry.sentence}`),
     "",
-    ...(sources.length ? [`Fuente: ${sources.join("; ")}`, ""] : []),
-    "Antes de viajar, confírmalo con SENASICA para que tu perrito llegue sin contratiempos.",
+    ...(sources.length ? [`${text.source}: ${sources.join("; ")}`, ""] : []),
+    text.confirm,
   ].join("\n");
 }
 
@@ -262,6 +298,22 @@ export const FAILURE_MESSAGES: Record<FailureKind, string> = {
     "¡Auu! 🐶 No logré llegar a mi información de SENASICA. Intenta nuevamente en unos minutos, aquí te espero.",
   unknown:
     "¡Auu! 🐶 Algo falló de mi lado y no pude responderte. Intenta nuevamente en unos segundos.",
+};
+
+export const FAILURE_MESSAGES_EN: Record<FailureKind, string> = {
+  model_unreachable:
+    "Awoo! 🐶 My doggy brain is taking a nap and I can't answer right now. Try again in a few minutes, I'll be right here.",
+  model_missing:
+    "Awoo! 🐶 Part of my setup isn't ready and I can't answer. Please let my team know.",
+  database:
+    "Awoo! 🐶 I couldn't reach my SENASICA information. Try again in a few minutes, I'll be right here.",
+  unknown:
+    "Awoo! 🐶 Something went wrong on my side and I couldn't answer. Try again in a few seconds.",
+};
+
+export const FAILURE_MESSAGES_BY_LANG: Record<Lang, Record<FailureKind, string>> = {
+  es: FAILURE_MESSAGES,
+  en: FAILURE_MESSAGES_EN,
 };
 
 // ---------------------------------------------------------------------------
@@ -362,15 +414,22 @@ export function rankContext(retrievalQuery: string, hits: RankableMatch[]): { ma
   return { matches, rankedMatches };
 }
 
-export async function answerQueryWithMetadata(query: string, history: HistoryTurn[] = []): Promise<AnswerQueryResult> {
+export type AnswerOptions = {
+  /** Language of Justino's reply. Default "es". Retrieval always searches the Spanish documents. */
+  lang?: Lang;
+};
+
+export async function answerQueryWithMetadata(query: string, history: HistoryTurn[] = [], options: AnswerOptions = {}): Promise<AnswerQueryResult> {
   const cleanedQuery = query.trim();
+  const lang = options.lang ?? DEFAULT_LANG;
+  const failures = FAILURE_MESSAGES_BY_LANG[lang];
 
   if (!cleanedQuery) {
-    throw new Error("La pregunta está vacía");
+    throw new Error(lang === "en" ? "The question is empty" : "La pregunta está vacía");
   }
 
   const scope = classifyQuery(cleanedQuery, history);
-  const guardrailReply = scopeReply(scope);
+  const guardrailReply = scopeReply(scope, lang);
 
   if (guardrailReply) {
     return { answer: guardrailReply, source: "guardrail", usedModel: false, fallback: false, chunkIds: [], scope };
@@ -379,26 +438,28 @@ export async function answerQueryWithMetadata(query: string, history: HistoryTur
   // For follow-ups ("¿y cuánto tarda?"), search with the previous question too.
   const previousUserQuestion = [...history].reverse().find((turn) => turn.role === "user")?.content ?? "";
   // "de México a Estados Unidos" (answering Justino's greeting) becomes a real question.
-  const retrievalQuery =
+  // English questions get Spanish search terms added (lib/queryBridge.ts); Spanish ones pass through.
+  const retrievalQuery = bridgeQuery(
     scope.followUp && scope.direction
       ? DIRECTION_QUESTIONS[scope.direction]
       : scope.followUp && previousUserQuestion
         ? `${previousUserQuestion} ${cleanedQuery}`
-        : cleanedQuery;
+        : cleanedQuery,
+  );
 
   try {
     const retrieval = await retrieveContext(retrievalQuery);
 
     if (!retrieval.ok) {
       console.warn("Supabase match_documents failed:", retrieval.error);
-      return { answer: FAILURE_MESSAGES.database, source: "error", usedModel: false, fallback: true, chunkIds: [], scope };
+      return { answer: failures.database, source: "error", usedModel: false, fallback: true, chunkIds: [], scope };
     }
 
     const { matches, rankedMatches } = retrieval;
 
     if (!matches.length) {
       return {
-        answer: "Todavía no tengo información de SENASICA guardada para responder eso 🐾. Por ahora, consúltalo directamente con SENASICA.",
+        answer: EVIDENCE_TEXT[lang].noDocuments,
         source: "evidence",
         usedModel: false,
         fallback: true,
@@ -408,7 +469,7 @@ export async function answerQueryWithMetadata(query: string, history: HistoryTur
     }
 
     const chunkIds = rankedMatches.map((entry) => entry.id).filter((id): id is number | string => id !== undefined);
-    const messages = buildChatMessages(formatContext(rankedMatches), scope.direction && scope.followUp ? retrievalQuery : cleanedQuery, history);
+    const messages = buildChatMessages(formatContext(rankedMatches), scope.direction && scope.followUp ? retrievalQuery : cleanedQuery, history, lang);
 
     // Model errors are non-fatal: without a model we still answer from the retrieved documents.
     const modelResult = await generateModelAnswer(messages);
@@ -429,7 +490,7 @@ export async function answerQueryWithMetadata(query: string, history: HistoryTur
 
     console.info("RAG answer fallback to evidence", { query: cleanedQuery, chunkIds });
     return {
-      answer: buildEvidenceAnswer(retrievalQuery, rankedMatches, scope.followUp ? scope.direction : undefined),
+      answer: buildEvidenceAnswer(retrievalQuery, rankedMatches, scope.followUp ? scope.direction : undefined, lang),
       source: "evidence",
       usedModel: false,
       fallback: true,
@@ -439,11 +500,11 @@ export async function answerQueryWithMetadata(query: string, history: HistoryTur
   } catch (error) {
     const kind = classifyFailure(error);
     console.warn(`answerQueryWithMetadata failed (${kind}):`, error);
-    return { answer: FAILURE_MESSAGES[kind], source: "error", usedModel: false, fallback: true, chunkIds: [], scope };
+    return { answer: failures[kind], source: "error", usedModel: false, fallback: true, chunkIds: [], scope };
   }
 }
 
-export async function answerQueryFromDocuments(query: string, history: HistoryTurn[] = []): Promise<string> {
-  const result = await answerQueryWithMetadata(query, history);
+export async function answerQueryFromDocuments(query: string, history: HistoryTurn[] = [], options: AnswerOptions = {}): Promise<string> {
+  const result = await answerQueryWithMetadata(query, history, options);
   return result.answer;
 }

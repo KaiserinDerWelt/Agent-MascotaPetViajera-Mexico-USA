@@ -3,6 +3,8 @@ import { Box, Button, Typography } from "@mui/material";
 import type { AnswerSource } from "../../lib/chat";
 import { BrandMark } from "./BrandMark";
 import { tokens } from "../theme";
+import { useLanguage } from "../i18n/useLanguage";
+import type { UiStrings } from "../i18n/strings";
 
 export interface Message {
   user?: string;
@@ -11,34 +13,29 @@ export interface Message {
   outOfScope?: boolean;
 }
 
-type Badge = { text: string; bg: string; fg: string; dot: string };
+type BadgeStyle = { bg: string; fg: string; dot: string };
+type Badge = BadgeStyle & { text: string };
 
-const SOURCE_BADGES: Record<AnswerSource, Badge | null> = {
-  model: { text: "Respuesta generada con modelo", bg: tokens.emeraldSoft, fg: tokens.emeraldDark, dot: tokens.emerald },
-  evidence: {
-    text: "Respuesta basada en evidencia (modelo no disponible)",
-    bg: tokens.amberSoft,
-    fg: tokens.amberInk,
-    dot: "#D97706",
-  },
-  guardrail: null,
-  error: { text: "Servicio no disponible", bg: tokens.redSoft, fg: tokens.redInk, dot: tokens.redInk },
+const SOURCE_BADGE_STYLES: Record<AnswerSource, BadgeStyle> = {
+  model: { bg: tokens.emeraldSoft, fg: tokens.emeraldDark, dot: tokens.emerald },
+  evidence: { bg: tokens.amberSoft, fg: tokens.amberInk, dot: "#D97706" },
+  guardrail: { bg: tokens.surfaceMuted, fg: tokens.slate, dot: tokens.slateMuted },
+  error: { bg: tokens.redSoft, fg: tokens.redInk, dot: tokens.redInk },
 };
 
-const OUT_OF_SCOPE_BADGE: Badge = {
-  text: "Fuera del alcance de Justino",
-  bg: tokens.surfaceMuted,
-  fg: tokens.slate,
-  dot: tokens.slateMuted,
-};
+const OUT_OF_SCOPE_STYLE: BadgeStyle = { bg: tokens.surfaceMuted, fg: tokens.slate, dot: tokens.slateMuted };
 
-function badgeFor(msg: Message): Badge | null {
-  if (msg.outOfScope) return OUT_OF_SCOPE_BADGE;
-  return msg.source ? SOURCE_BADGES[msg.source] : null;
+/** Badge text comes from src/i18n/strings.ts; guardrail replies (greetings) have none. */
+function badgeFor(msg: Message, t: UiStrings): Badge | null {
+  if (msg.outOfScope) return { text: t.outOfScope, ...OUT_OF_SCOPE_STYLE };
+  if (!msg.source) return null;
+  const text = t.sourceLabels[msg.source];
+  return text ? { text, ...SOURCE_BADGE_STYLES[msg.source] } : null;
 }
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
+  const { t } = useLanguage();
   if (!navigator.clipboard) return null;
 
   const copy = async () => {
@@ -57,12 +54,13 @@ function CopyButton({ text }: { text: string }) {
       onClick={() => void copy()}
       sx={{ minWidth: 0, px: 1, py: 0.25, fontSize: 12, color: tokens.slate, borderRadius: 1 }}
     >
-      <span aria-live="polite">{copied ? "Copiado" : "Copiar"}</span>
+      <span aria-live="polite">{copied ? t.copied : t.copy}</span>
     </Button>
   );
 }
 
 export default function ChatMessage({ msg }: { msg: Message }) {
+  const { t } = useLanguage();
   if (msg.user !== undefined) {
     return (
       <Box
@@ -76,7 +74,7 @@ export default function ChatMessage({ msg }: { msg: Message }) {
         }}
       >
         <Typography component="h2" sx={{ position: "absolute", left: -9999 }}>
-          Tú
+          {t.you}
         </Typography>
         <Typography sx={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{msg.user}</Typography>
       </Box>
@@ -84,14 +82,14 @@ export default function ChatMessage({ msg }: { msg: Message }) {
   }
 
   const text = msg.agent ?? "";
-  const badge = badgeFor(msg);
+  const badge = badgeFor(msg, t);
 
   return (
     <Box sx={{ display: "flex", gap: 1.5, alignItems: "flex-start" }}>
       <BrandMark size={28} />
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0, flex: 1 }}>
         <Typography component="h2" sx={{ position: "absolute", left: -9999 }}>
-          Justino
+          {t.justino}
         </Typography>
         <Typography sx={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{text}</Typography>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
