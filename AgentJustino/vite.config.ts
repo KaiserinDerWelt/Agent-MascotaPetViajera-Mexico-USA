@@ -2,6 +2,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import type { IncomingMessage } from 'node:http'
 import { handleOllamaProxy, type ProxyEnv } from './lib/ollamaProxy.ts'
+import { handleHealth, type HealthEnv } from './lib/health.ts'
 import { handleDocumentsRequest, type DocumentsEnv } from './lib/documentsApi.ts'
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -55,6 +56,21 @@ function documentsDevApi(env: DocumentsEnv): Plugin {
   }
 }
 
+/** Dev: GET /api/health, same code as api/health.ts on Vercel. */
+function healthDevApi(env: HealthEnv): Plugin {
+  return {
+    name: 'health-dev-api',
+    configureServer(server) {
+      server.middlewares.use('/api/health', async (req, res) => {
+        const response = await handleHealth(new Request('http://localhost/api/health', { method: req.method }), env)
+        res.statusCode = response.status
+        res.setHeader('Content-Type', 'application/json')
+        res.end(await response.text())
+      })
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   // '' prefix: also load non-VITE_ variables (OLLAMA_API_KEY) for server-side use only.
@@ -67,6 +83,7 @@ export default defineConfig(({ mode }) => {
         OLLAMA_EMBED_UPSTREAM_URL: env.OLLAMA_EMBED_UPSTREAM_URL || env.OLLAMA_BASE_URL || 'http://localhost:11434',
       }),
       documentsDevApi(env),
+      healthDevApi(env),
     ],
   }
 })
