@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { OllamaError, ollamaChat, ollamaEmbed } from "./ollama.ts";
-import { allowedModels, handleOllamaProxy } from "./ollamaProxy.ts";
+import { allowedModels, handleOllamaProxy, rateLimitPerMinute, rateLimitRetryAfter, resetRateLimits } from "./ollamaProxy.ts";
 import { classifyFailure, FAILURE_MESSAGES, getAnswerModels } from "./chat.ts";
 
 type Call = { url: string; init?: RequestInit };
@@ -242,4 +242,42 @@ test("proxy model allowlist: explicit list wins over app config", () => {
     "justino",
     "qwen2.5:7b",
   ]);
+});
+
+test("proxy rate-limits each client IP and answers 429 with Retry-After", async () => {
+  resetRateLimits();
+  const env = { OLLAMA_API_KEY: "k", OLLAMA_RATE_LIMIT_PER_MINUTE: "2" };
+  const ask = (ip: string) =>
+    handleOllamaProxy(
+      new Request("http://x/ollama/api/chat", {
+        method: "POST",
+        headers: { "x-forwarded-for": `${ip}, 10.0.0.1` },
+        body: JSON.stringify({ model: "glm-5.3-flash", messages: [] }),
+      }),
+      "api/chat",
+      env,
+      fakeFetch(200, { message: { content: "ok" } }),
+    );
+
+  assert.equal((await ask("1.1.1.1")).status, 200);
+  assert.equal((await ask("1.1.1.1")).status, 200);
+  const limited = await ask("1.1.1.1");
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get("Retry-After")) >= 1);
+  assert.equal((await ask("2.2.2.2")).status, 200, "another client has its own window");
+  resetRateLimits();
+});
+
+test("rate limit window resets after a minute; no IP (dev server) or 0 means no limit", () => {
+  resetRateLimits();
+  const env = { OLLAMA_RATE_LIMIT_PER_MINUTE: "1" };
+  const withIp = new Request("http://x", { headers: { "x-real-ip": "3.3.3.3" } });
+  assert.equal(rateLimitRetryAfter(withIp, env, 0), 0);
+  assert.equal(rateLimitRetryAfter(withIp, env, 1000), 59);
+  assert.equal(rateLimitRetryAfter(withIp, env, 60_000), 0);
+  assert.equal(rateLimitRetryAfter(new Request("http://x"), env, 0), 0);
+  assert.equal(rateLimitRetryAfter(withIp, { OLLAMA_RATE_LIMIT_PER_MINUTE: "0" }, 0), 0);
+  assert.equal(rateLimitPerMinute({}), 30);
+  assert.equal(rateLimitPerMinute({ OLLAMA_RATE_LIMIT_PER_MINUTE: "abc" }), 30);
+  resetRateLimits();
 });
