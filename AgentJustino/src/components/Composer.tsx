@@ -32,7 +32,7 @@ export default function Composer({ onSend, disabled }: ComposerProps) {
           alignItems: "flex-end",
           gap: 1,
           border: `1px solid ${tokens.border}`,
-          borderRadius: 4,
+          borderRadius: "16px",
           pl: 2.25,
           pr: 1,
           py: 1,
@@ -65,7 +65,7 @@ export default function Composer({ onSend, disabled }: ComposerProps) {
           sx={{
             width: 44,
             height: 44,
-            borderRadius: 3,
+            borderRadius: 1,
             bgcolor: tokens.emerald,
             color: "#FFFFFF",
             flexShrink: 0,

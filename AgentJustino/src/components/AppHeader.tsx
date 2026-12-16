@@ -20,7 +20,6 @@ export default function AppHeader({ onNewChat, actions }: AppHeaderProps) {
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
-        flexWrap: "wrap",
         gap: 1.5,
         borderBottom: `1px solid ${tokens.hairline}`,
         position: "sticky",
@@ -52,7 +51,7 @@ export default function AppHeader({ onNewChat, actions }: AppHeaderProps) {
       </Box>
 
       <Box component="nav" aria-label="Principal" sx={{ display: "flex", alignItems: "center", gap: { xs: 1.5, sm: 3 } }}>
-        {actions}
+        {actions && <Box sx={{ display: { xs: "none", sm: "block" } }}>{actions}</Box>}
         <Link
           href="https://www.gob.mx/senasica"
           target="_blank"

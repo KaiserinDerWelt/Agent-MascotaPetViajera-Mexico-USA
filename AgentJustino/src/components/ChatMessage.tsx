@@ -55,7 +55,7 @@ function CopyButton({ text }: { text: string }) {
     <Button
       size="small"
       onClick={() => void copy()}
-      sx={{ minWidth: 0, px: 1, py: 0.25, fontSize: 12, color: tokens.slate, borderRadius: 1.5 }}
+      sx={{ minWidth: 0, px: 1, py: 0.25, fontSize: 12, color: tokens.slate, borderRadius: 1 }}
     >
       <span aria-live="polite">{copied ? "Copiado" : "Copiar"}</span>
     </Button>

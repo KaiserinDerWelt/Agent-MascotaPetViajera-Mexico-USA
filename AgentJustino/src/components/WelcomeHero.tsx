@@ -70,7 +70,7 @@ export default function WelcomeHero({ onPick, disabled }: WelcomeHeroProps) {
                 width: "100%",
                 height: "100%",
                 p: 2,
-                borderRadius: 3,
+                borderRadius: 1,
                 border: `1px solid ${tokens.border}`,
                 display: "flex",
                 flexDirection: "column",
