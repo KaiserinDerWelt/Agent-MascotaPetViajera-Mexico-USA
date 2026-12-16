@@ -370,7 +370,7 @@ Answers come from Ollama Cloud, so production only needs `OLLAMA_API_KEY` (and c
 **Embeddings run inside the Vercel function** `api/ollama.ts`, with Transformers.js and ONNX Runtime on CPU. Nothing else has to be online, so the site works without a laptop or tunnel.
 
 - The model files (`Xenova/all-MiniLM-L6-v2`, ~90 MB in fp32) are downloaded from Hugging Face on the first embedding after a cold start, into `/tmp`, and pinned to one commit (`LOCAL_EMBED_REVISION` in [`lib/localEmbed.ts`](AgentJustino/lib/localEmbed.ts)). Warm requests take a few milliseconds.
-- `vercel.json` keeps the function under Vercel's 250 MB limit (about 70 MB) by excluding ONNX Runtime's macOS, Windows, Linux arm64 and GPU binaries. `.npmrc` skips ONNX Runtime's CUDA download during `npm install`.
+- `vercel.json` keeps the function under Vercel's 250 MB limit (about 70 MB) by excluding ONNX Runtime's macOS, Windows, Linux arm64 and GPU binaries. Its `installCommand` sets `ONNXRUNTIME_NODE_INSTALL=skip`, so the Vercel build does not download ONNX Runtime's ~270 MB CUDA files (npm 12 no longer reads that option from `.npmrc`). On a Linux machine, run `ONNXRUNTIME_NODE_INSTALL=skip npm install` for the same effect; macOS and Windows never download them.
 - The stored vectors must come from the same pipeline. After switching from Ollama, run `npm run reembed -- --yes` once (see [§6](#6-maintenance-scripts)).
 
 To use a self-hosted Ollama for embeddings instead, set `EMBED_BACKEND=ollama`, `OLLAMA_EMBED_UPSTREAM_URL` and `OLLAMA_UPSTREAM_TOKEN`:

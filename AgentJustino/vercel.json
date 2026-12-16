@@ -1,6 +1,12 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "rewrites": [{ "source": "/ollama/:path*", "destination": "/api/ollama?path=:path*" }],
+  "installCommand": "ONNXRUNTIME_NODE_INSTALL=skip npm ci",
+  "rewrites": [
+    {
+      "source": "/ollama/:path*",
+      "destination": "/api/ollama?path=:path*"
+    }
+  ],
   "functions": {
     "api/ollama.ts": {
       "maxDuration": 90,
