@@ -1,6 +1,6 @@
 # Justino: technical documentation
 
-Current state of the project as of **November 5, 2026**. For the project's purpose and story, see the [README](README.md).
+Current state of the project as of **December 16, 2026**. For a short overview, see the README in [English](README.md), [German](README.de.md) or [Spanish](README.es.md).
 
 - **Production:** https://agent-mascota-pet-viajera-mexico-us.vercel.app/ (Vercel)
 - **App code:** [`AgentJustino/`](AgentJustino/)
@@ -25,8 +25,9 @@ Browser (React + MUI)
   │
   ├─ 1. Question ──► /ollama/api/embed   in-process all-MiniLM-L6-v2       → 384-dim vector
   │
-  ├─ 2. Vector ────► Supabase  rpc("match_documents", match_count: 3)
-  │                  pgvector cosine search over public.documents
+  ├─ 2. Vector + ──► Supabase  rpc("match_documents_hybrid", match_count: 10)
+  │     keywords     pgvector cosine + Spanish full-text, merged with RRF
+  │                  (falls back to rpc("match_documents") if the function is missing)
   │
   ├─ 3. Local post-processing: dedupe → re-chunk (600 chars) → keyword re-rank → top 4 chunks
   │
@@ -54,9 +55,11 @@ Justino used Hugging Face Inference Providers until November 2026. It moved to O
 
 ```
 .
-├── README.md                 Project overview (ES/EN)
+├── README.md                 Project overview (English)
+├── README.de.md              Project overview (German)
+├── README.es.md              Project overview (Spanish)
 ├── CURRENT.md                This file
-├── docs/                     Design docs (Ollama migration plan)
+├── docs/                     Design notes, Supabase migration guide, README screenshots (images/)
 ├── MascotaPet.JPG
 └── AgentJustino/             The app
     ├── index.html
@@ -67,10 +70,12 @@ Justino used Hugging Face Inference Providers until November 2026. It moved to O
     ├── env.d.ts              Typed VITE_* environment variables
     ├── src/
     │   ├── main.tsx          React root + MUI theme
-    │   ├── App.tsx           Page layout (PDF uploader currently commented out)
+    │   ├── App.tsx           Page layout (PDF uploader only in dev or with VITE_ENABLE_PDF_UPLOAD=true)
     │   ├── ChatUI.tsx        Chat window
-    │   ├── PDFUploader.tsx   "Subir PDF" button (not mounted)
-    │   ├── theme.ts
+    │   ├── PDFUploader.tsx   "Subir PDF" button (asks for the admin token)
+    │   ├── components/       Header, welcome screen, messages, composer
+    │   ├── i18n/             ES | EN strings and language switch
+    │   ├── theme.ts          Design tokens (Inter, emerald accent)
     │   └── assets/senasica-logo.png
     ├── lib/                  Core logic used by the app
     │   ├── chat.ts           RAG pipeline: answerQueryWithMetadata()
@@ -106,8 +111,8 @@ Entry point: `answerQueryWithMetadata(query, history)` in [`lib/chat.ts`](AgentJ
    - Greetings, "¿qué puedes hacer?" and thanks get a fixed reply.
    - Out-of-scope questions get a fixed reply, chosen by the reason.
    - Only in-scope questions go on to step 2.
-2. **Embed:** `generateEmbedding()` calls Ollama `/api/embed` with `all-minilm:22m` (all-MiniLM-L6-v2, 384 dimensions). For a follow-up ("¿y cuánto tarda?"), the previous question is included so the search has enough context.
-3. **Retrieve:** `supabase.rpc("match_documents", { query_embedding, match_count: 3 })`.
+2. **Embed:** `generateEmbedding()` calls `/ollama/api/embed`, which the proxy answers in-process with all-MiniLM-L6-v2 (384 dimensions; same vectors as Ollama's `all-minilm:22m`). For a follow-up ("¿y cuánto tarda?"), the previous question is included so the search has enough context.
+3. **Retrieve:** `retrieveContext()` calls `supabase.rpc("match_documents_hybrid", { query_text, query_embedding, match_count: 10, include_directory })`: vector search plus Spanish full-text search, merged with reciprocal rank fusion. SENASICA's vet directory is left out unless the question asks for vets. If the function doesn't exist yet (schema step 7), it falls back to `match_documents` (30 vector hits, directory filtered in code). See [`docs/supabase-migrations.md`](docs/supabase-migrations.md).
 4. **Post-process:** drop SENASICA page headers and footers, dedupe, split matches into 600-character chunks, re-rank them by keyword overlap with the question, and keep the top 4, numbered `[1]` to `[4]`.
 5. **Generate:** Ollama `/api/chat` with the messages from `buildChatMessages()` in [`lib/prompt.ts`](AgentJustino/lib/prompt.ts): the system prompt, the last 4 turns, then the context and the question (`num_predict: 320`, `temperature: 0.3`, `top_p: 0.9`, `num_ctx: 4096`, `keep_alive: 30m`, 60-second timeout).
    - Models, in order (see [§3.2](#32-answer-model-and-lora-fine-tuned-model)): `VITE_OLLAMA_CHAT_MODEL` (default `glm-5.3-flash`), then `VITE_OLLAMA_FALLBACK_MODELS` (default `gpt-oss:20b`). Both are Ollama Cloud models. The list of cloud model names is at https://ollama.com/api/tags.
@@ -273,7 +278,7 @@ The browser console shows the underlying error and its category (`model_unreacha
 
 The browser cannot write to Supabase directly: the anon key only has read access (§5).
 
-**The upload button is currently hidden.** `<PDFUploader />` is commented out in [`src/App.tsx`](AgentJustino/src/App.tsx). When shown, it asks for the admin token before uploading. Since uploads now need the token, the button can stay visible in the deployed app if wanted.
+**The upload button shows in `npm run dev`, and in a deployed build only when `VITE_ENABLE_PDF_UPLOAD=true`** (see [`src/App.tsx`](AgentJustino/src/App.tsx)). It asks for the admin token before uploading.
 
 ---
 
@@ -287,6 +292,8 @@ Run [`AgentJustino/supabase/schema.sql`](AgentJustino/supabase/schema.sql) once 
 | `public.documents` | `id uuid`, `content text`, `embedding vector(384)`, `created_at` |
 | `documents_embedding_idx` | HNSW index, cosine distance |
 | `public.match_documents(query_embedding vector(384), match_count int)` | Returns `id, content, similarity`, ordered by cosine distance |
+| `content_hash` + unique index (step 6) | Blocks duplicate chunks. Remove existing duplicates first (`npm run clean-docs -- --yes`). |
+| `doc_type`, `fts` + `public.match_documents_hybrid(...)` (step 7) | Marks the vet directory, adds Spanish full-text search, and merges both rankings. Used by `lib/chat.ts` when present. |
 | RLS policies and grants | `anon` and `authenticated` can **only select**. Insert, update, delete and truncate are revoked. Writes use the service role key, which bypasses RLS. |
 
 The vector size **must be 384** to match `all-MiniLM-L6-v2`. The vectors already stored were made with Hugging Face's copy of that model, and they are **identical** to Ollama's `all-minilm:22m` (cosine similarity 1.0000 on a 20-row sample, checked with `npm run check-embeddings`), so no re-embedding was needed. Don't use `all-minilm:33m` (L12): it's also 384-dim, but it produces different vectors. If you change the embedding model, change the column and the function signature, and re-embed every document.
@@ -435,7 +442,7 @@ The proxy only forwards `POST /api/embed` and `POST /api/chat` for allowlisted m
 | Scope guard is keyword-based | Unusual phrasings can be misclassified | Mitigated by the same rules in the system prompt. Add misclassified examples to `lib/scope.test.ts` and adjust the patterns. |
 | LoRA model untested | The fine-tuned model hasn't been trained yet. Custom models can't run on Ollama Cloud. | It needs a self-hosted Ollama for chat (`OLLAMA_CHAT_UPSTREAM_URL`). See §3.2. |
 | Intel Macs | ONNX Runtime ships no macOS x64 binary, so the in-process embedder may not load there. | Use Node on Apple Silicon or Linux, or `EMBED_BACKEND=ollama` with a local Ollama. Production (Vercel, Linux x64) is unaffected. |
-| PDF uploader hidden | Documents can't be loaded from the deployed app | See §4. |
+| PDF uploader off in production | Documents can't be loaded from the deployed app unless `VITE_ENABLE_PDF_UPLOAD=true` | See §4. |
 | Chunk `overlap` unused | Neighboring chunks don't overlap | `splitTextIntoChunks()` accepts `overlap` but ignores it. |
 | Source PDFs not in the repo | A deleted database can't be rebuilt from the repo alone | Keep the SENASICA PDFs somewhere safe. |
 | Limited automated checks | The RAG pipeline itself has no automated test | `npm test` covers the scope guard, the prompt, the Ollama client, model selection, error mapping and the proxy allowlist. `npm test` also covers the proxy rate limit, the health check and the script runner. `npm run smoke` and `npm run check-embeddings` need the real services. CI runs lint, typecheck, tests and build. |
