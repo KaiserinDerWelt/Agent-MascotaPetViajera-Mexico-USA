@@ -2,6 +2,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import type { IncomingMessage } from 'node:http'
 import { handleOllamaProxy, type ProxyEnv } from './lib/ollamaProxy.ts'
+import { handleDocumentsRequest, type DocumentsEnv } from './lib/documentsApi.ts'
 
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -35,6 +36,25 @@ function ollamaDevProxy(env: ProxyEnv): Plugin {
   }
 }
 
+/** Dev: serve POST /api/documents with the same code as production (api/documents.ts). */
+function documentsDevApi(env: DocumentsEnv): Plugin {
+  return {
+    name: 'documents-dev-api',
+    configureServer(server) {
+      server.middlewares.use('/api/documents', async (req, res) => {
+        const body = req.method === 'POST' ? await readBody(req) : undefined
+        const headers = new Headers()
+        if (req.headers.authorization) headers.set('Authorization', req.headers.authorization)
+        const request = new Request('http://localhost/api/documents', { method: req.method, headers, body })
+        const response = await handleDocumentsRequest(request, env)
+        res.statusCode = response.status
+        res.setHeader('Content-Type', 'application/json')
+        res.end(await response.text())
+      })
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   // '' prefix: also load non-VITE_ variables (OLLAMA_API_KEY) for server-side use only.
@@ -46,6 +66,7 @@ export default defineConfig(({ mode }) => {
         ...env,
         OLLAMA_EMBED_UPSTREAM_URL: env.OLLAMA_EMBED_UPSTREAM_URL || env.OLLAMA_BASE_URL || 'http://localhost:11434',
       }),
+      documentsDevApi(env),
     ],
   }
 })

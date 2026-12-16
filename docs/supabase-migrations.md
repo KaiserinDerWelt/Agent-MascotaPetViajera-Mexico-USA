@@ -13,8 +13,8 @@ Adds `content_hash` (generated from `content`) and a unique index on it.
 
 - Run it **after** removing duplicates (`npm run clean-docs -- --yes`, or the generated
   `backups/<file>.cleanup.sql`). Creating the unique index fails while duplicates exist.
-- Effect: re-uploading a PDF no longer stores the same chunk twice. `lib/uploadDocs.ts` skips
-  chunks that hit the index (error `23505`).
+- Effect: re-uploading a PDF no longer stores the same chunk twice. `lib/documentsApi.ts`
+  (behind `api/documents.ts`) counts chunks that hit the index (error `23505`) as duplicates.
 
 ## 2. Step 7: hybrid search
 
@@ -54,3 +54,10 @@ so re-running them is safe.
 The code can go back to the previous `main` without touching the database. To restore the original
 798-row table, use `npm run clean-docs -- --restore <file>` with the backup in `AgentJustino/backups/`
 (kept locally, not in git).
+
+## Lock down writes (2026-12-16)
+
+`AgentJustino/supabase/migrations/20261216_lock_down_document_writes.sql` makes the anon key
+read-only: it drops the anon insert/delete policies and revokes write grants. Uploads then go through
+`api/documents.ts` (needs `DOCS_ADMIN_TOKEN` and `SUPABASE_SERVICE_ROLE_KEY` in Vercel), and the
+scripts that write need `SUPABASE_SERVICE_ROLE_KEY` in `.env`. The file ends with two check queries.

@@ -79,13 +79,16 @@ Justino used Hugging Face Inference Providers until November 2026. It moved to O
     │   ├── ollama.ts         Ollama client: ollamaEmbed(), ollamaChat(), OllamaError
     │   ├── ollamaProxy.ts    Production proxy logic (path/model allowlist, limits)
     │   ├── ollama.test.ts    Client, proxy and model-selection tests (npm test)
-    │   ├── supabase.ts       Supabase client + ensureSupabaseConfigured()
+    │   ├── supabase.ts       Read-only Supabase client (anon key) + ensureSupabaseConfigured()
+    │   ├── supabaseAdmin.ts  Service-role client for the server and scripts (never import from src/)
+    │   ├── documentsApi.ts   POST /api/documents logic: admin token, validation, insert
+    │   ├── documentsApi.test.ts  Upload endpoint tests (npm test)
     │   ├── chunking.ts       Text cleanup and chunking
     │   ├── pdf.ts            readPDF() with pdfjs
-    │   └── uploadDocs.ts     Chunk → embed → insert into Supabase
-    ├── api/                  ollama.ts = production proxy; uploadPDF.ts = unused leftover (see §8)
+    │   └── uploadDocs.ts     Chunk → embed → POST /api/documents
+    ├── api/                  ollama.ts = model proxy; documents.ts = document uploads
     ├── scripts/              One-off maintenance scripts (see §6)
-    └── supabase/schema.sql   Database schema
+    └── supabase/             schema.sql (new projects) + migrations/ (existing projects)
 ```
 
 ---
@@ -251,9 +254,12 @@ The browser console shows the underlying error and its category (`model_unreacha
 
 1. `readPDF()` extracts the text from every page with pdfjs.
 2. `splitDocumentsIntoChunks()` cleans the text and splits it on sentence boundaries into chunks of up to **600 characters**. Chunks under **120 characters** are discarded, and duplicates are removed.
-3. Each chunk is embedded with `all-minilm:22m` (**one Ollama call per chunk**) and inserted into `public.documents`.
+3. Each chunk is embedded with `all-minilm:22m` (**one Ollama call per chunk**) in the browser.
+4. The chunks are sent in batches of 25 to `POST /api/documents` ([`api/documents.ts`](AgentJustino/api/documents.ts), logic in [`lib/documentsApi.ts`](AgentJustino/lib/documentsApi.ts)) with `Authorization: Bearer <DOCS_ADMIN_TOKEN>`. The function checks the token, validates each chunk (non-empty text up to 4,000 characters, exactly 384 finite numbers, at most 50 chunks per request) and inserts with `SUPABASE_SERVICE_ROLE_KEY`. Without `DOCS_ADMIN_TOKEN` and `SUPABASE_SERVICE_ROLE_KEY` on the server it answers 503, so uploads are off by default.
 
-**The upload button is currently hidden.** `<PDFUploader />` is commented out in [`src/App.tsx`](AgentJustino/src/App.tsx). To load PDFs, uncomment it, run the app locally, upload, and comment it out again before deploying, since anyone using the deployed site could otherwise add documents.
+The browser cannot write to Supabase directly: the anon key only has read access (§5).
+
+**The upload button is currently hidden.** `<PDFUploader />` is commented out in [`src/App.tsx`](AgentJustino/src/App.tsx). When shown, it asks for the admin token before uploading. Since uploads now need the token, the button can stay visible in the deployed app if wanted.
 
 ---
 
@@ -267,9 +273,11 @@ Run [`AgentJustino/supabase/schema.sql`](AgentJustino/supabase/schema.sql) once 
 | `public.documents` | `id uuid`, `content text`, `embedding vector(384)`, `created_at` |
 | `documents_embedding_idx` | HNSW index, cosine distance |
 | `public.match_documents(query_embedding vector(384), match_count int)` | Returns `id, content, similarity`, ordered by cosine distance |
-| RLS policies | `anon` and `authenticated` can **select, insert and delete** |
+| RLS policies and grants | `anon` and `authenticated` can **only select**. Insert, update, delete and truncate are revoked. Writes use the service role key, which bypasses RLS. |
 
 The vector size **must be 384** to match `all-MiniLM-L6-v2`. The vectors already stored were made with Hugging Face's copy of that model, and they are **identical** to Ollama's `all-minilm:22m` (cosine similarity 1.0000 on a 20-row sample, checked with `npm run check-embeddings`), so no re-embedding was needed. Don't use `all-minilm:33m` (L12): it's also 384-dim, but it produces different vectors. If you change the embedding model, change the column and the function signature, and re-embed every document.
+
+**Existing projects:** a project set up with an older `schema.sql` still lets the anon key insert and delete. Run [`supabase/migrations/20261216_lock_down_document_writes.sql`](AgentJustino/supabase/migrations/20261216_lock_down_document_writes.sql) once in the SQL Editor. It ends with two queries to confirm that only `documents_select_anon` is left and that anon has only `SELECT`.
 
 **Free-tier note:** Supabase pauses free projects after about a week of inactivity, and the app can't reach a paused project. Restore it from the dashboard and use it regularly before demos.
 
@@ -285,9 +293,9 @@ These live in [`AgentJustino/scripts/`](AgentJustino/scripts/). Run them from `A
 | `npm run ollama-balance` | Shows the Ollama Cloud credit balance for `OLLAMA_API_KEY` (`GET https://ollama.com/api/balance`). See [§3.3](#33-ollama-cloud-credits-required-for-model-answers). |
 | `npm run check-embeddings` | Read-only. Re-embeds 20 stored rows and compares them with the stored vectors. Use it after changing the embedding model or Ollama version. |
 | `npm run reembed -- --yes` | Re-embeds every row **in place** (update, never delete). Needs `SUPABASE_SERVICE_ROLE_KEY` in `.env`, because the anon key has no UPDATE policy. Export the `documents` table first. |
-| `npm run seed-docs` | Inserts one test document. |
-| `node --env-file=.env scripts/repairChunks.ts` | Re-chunks every row, **deletes all rows**, then re-embeds and re-inserts. If it fails halfway, data is lost. Prefer `reembed`. |
-| `scripts/uploadDocs.ts`, `scripts/uploadPDF.ts` | Early versions of the ingestion code. `uploadDocs.ts` now re-exports `lib/uploadDocs.ts`. `uploadPDF.ts` uses a dummy file. |
+| `npm run seed-docs` | Inserts one test document. Needs `SUPABASE_SERVICE_ROLE_KEY`. |
+| `node --env-file=.env scripts/repairChunks.ts` | Re-chunks every row, **deletes all rows**, then re-embeds and re-inserts. If it fails halfway, data is lost. Prefer `reembed`. Needs `SUPABASE_SERVICE_ROLE_KEY`. |
+| `scripts/uploadDocs.ts` | Re-exports `lib/uploadDocs.ts` (browser upload through `/api/documents`). |
 
 ---
 
@@ -310,7 +318,8 @@ Create `AgentJustino/.env`. It's ignored by git, so never commit it.
 | `EMBED_DTYPE` | No | Precision of the in-process model: `fp32` (default, ~90 MB), `fp16` or `q8` (~23 MB, faster cold start, slightly different vectors). Re-embed after changing it. |
 | `OLLAMA_BASE_URL` | No | Only with `EMBED_BACKEND=ollama`: self-hosted Ollama for embeddings in scripts and the dev proxy. Default `http://localhost:11434`. |
 | `OLLAMA_CHAT_BASE_URL` | No | Scripts only: send chat somewhere other than Ollama Cloud, for example `http://localhost:11434`. |
-| `SUPABASE_SERVICE_ROLE_KEY` | No | `npm run reembed` only. **Never** prefix it with `VITE_`, or it ends up in the browser bundle. |
+| `SUPABASE_SERVICE_ROLE_KEY` | No | Any write: `npm run reembed`, `npm run seed-docs`, `repairChunks.ts`, and `/api/documents` in `npm run dev`. **Never** prefix it with `VITE_`, or it ends up in the browser bundle. |
+| `DOCS_ADMIN_TOKEN` | No | Shared secret for `POST /api/documents` (the PDF uploader asks for it). Use a long random value, for example `openssl rand -hex 32`. Unset means uploads are disabled. **Never** prefix it with `VITE_`. |
 
 **Vercel only** (server-side, read by `api/ollama.ts`; not `VITE_*`, so never in the bundle):
 
@@ -322,8 +331,10 @@ Create `AgentJustino/.env`. It's ignored by git, so never commit it.
 | `OLLAMA_UPSTREAM_TOKEN` | With a self-hosted upstream | Sent as `Authorization: Bearer …` to the reverse proxy in front of the self-hosted Ollama |
 | `OLLAMA_CHAT_UPSTREAM_URL` | No | Send chat somewhere other than `https://ollama.com`, for example a self-hosted Ollama serving the LoRA model |
 | `OLLAMA_ALLOWED_MODELS` | No | Comma-separated model allowlist. Defaults to the embed, chat and fallback models above. |
+| `SUPABASE_SERVICE_ROLE_KEY` | Only for uploads | Read by `api/documents.ts` to insert documents |
+| `DOCS_ADMIN_TOKEN` | Only for uploads | Token the uploader must send to `api/documents.ts`. Without it (and the service role key), uploads answer 503. |
 
-None of the `VITE_*` values are secrets. The only secrets are `OLLAMA_API_KEY`, `OLLAMA_UPSTREAM_TOKEN` and `SUPABASE_SERVICE_ROLE_KEY`, and none of them reaches the browser. The old `VITE_HF_*` variables are no longer read. Remove them from `.env` and from Vercel.
+None of the `VITE_*` values are secrets. The only secrets are `OLLAMA_API_KEY`, `OLLAMA_UPSTREAM_TOKEN`, `SUPABASE_SERVICE_ROLE_KEY` and `DOCS_ADMIN_TOKEN`, and none of them reaches the browser. The old `VITE_HF_*` variables are no longer read. Remove them from `.env` and from Vercel.
 
 Vite reads `.env` only when it starts. **Restart `npm run dev` after changing it.**
 
@@ -377,7 +388,7 @@ The proxy only forwards `POST /api/embed` and `POST /api/chat` for allowlisted m
 
 ### About `api/`
 - `api/ollama.ts` is the production proxy described above. Its logic lives in `lib/ollamaProxy.ts` and is unit-tested.
-- `api/uploadPDF.ts` is a leftover from an earlier design. It imports `next`, `formidable` and `pdf-parse`, which are not in `package.json`. Treat it as not working.
+- `api/documents.ts` is the only app write path into `public.documents` (see §4). Its logic lives in `lib/documentsApi.ts` and is unit-tested. `npm run dev` serves it too, through `vite.config.ts`.
 
 ---
 
@@ -389,7 +400,7 @@ The proxy only forwards `POST /api/embed` and `POST /api/chat` for allowlisted m
 | **Ollama Cloud has no credits** (HTTP 402 on every model) | Every in-scope answer falls back to document text. Greetings and out-of-scope replies still work. | Ollama Cloud is pay per token, with no free allowance on this account (checked 2026-11-11: $0.00 included, $0.00 purchased). Add credits, or self-host the answer model. See [§3.3](#33-ollama-cloud-credits-required-for-model-answers). |
 | Ollama Cloud concurrency | Pay as you go and Pro allow 3 concurrent requests. Extra requests queue, and are rejected when the queue is full. | Rejected answers fall back to document text. Max allows 10. |
 | **Supabase free-tier pausing** | No documents can be searched while the project is paused | The project was paused and has been restored. The documents survived. Use it regularly, and check it before demos. |
-| **Supabase anon key is public** | Anyone can copy the Supabase anon key from the deployed JavaScript | That's how `VITE_*` variables work. Together with the RLS policies, anyone can read, insert and delete documents. Acceptable for the hackathon demo. Before a public launch, move writes behind a serverless function. Model access is already behind `api/ollama.ts`. |
+| **Supabase anon key is public** | Anyone can copy the Supabase anon key from the deployed JavaScript and read the documents | That's how `VITE_*` variables work, and the documents are public SENASICA rules. Since 2026-12-16 the anon key can't insert, update or delete: writes go through `api/documents.ts` with `DOCS_ADMIN_TOKEN`, or scripts with the service role key. The live project needs the migration in §5 once. |
 | Scope guard is keyword-based | Unusual phrasings can be misclassified | Mitigated by the same rules in the system prompt. Add misclassified examples to `lib/scope.test.ts` and adjust the patterns. |
 | LoRA model untested | The fine-tuned model hasn't been trained yet. Custom models can't run on Ollama Cloud. | It needs a self-hosted Ollama for chat (`OLLAMA_CHAT_UPSTREAM_URL`). See §3.2. |
 | PDF uploader hidden | Documents can't be loaded from the deployed app | See §4. |

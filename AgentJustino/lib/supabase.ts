@@ -1,9 +1,11 @@
+// Browser + scripts: read-only Supabase client with the public anon key.
+// The anon key can only SELECT documents and call match_documents (see supabase/schema.sql).
+// Writes go through api/documents.ts (service role key, server-side) or lib/supabaseAdmin.ts (scripts).
 import { createClient } from "@supabase/supabase-js";
+import { readEnv } from "./ollama.ts";
 
-const nodeEnv = typeof process !== "undefined" ? process.env ?? {} : {};
-const viteEnv = typeof import.meta !== "undefined" && import.meta.env ? import.meta.env : {};
-const supabaseUrl = (viteEnv.VITE_SUPABASE_URL ?? nodeEnv.VITE_SUPABASE_URL ?? "").trim();
-const supabaseAnonKey = (viteEnv.VITE_SUPABASE_ANON_KEY ?? nodeEnv.VITE_SUPABASE_ANON_KEY ?? "").trim();
+const supabaseUrl = readEnv("VITE_SUPABASE_URL");
+const supabaseAnonKey = readEnv("VITE_SUPABASE_ANON_KEY");
 
 export const supabase = supabaseUrl && supabaseAnonKey
   ? createClient(supabaseUrl, supabaseAnonKey)
