@@ -10,6 +10,7 @@ import path from "node:path";
 import { ensureSupabaseConfigured } from "../lib/supabase.ts";
 import { describeEmbedder, generateEmbedding } from "../lib/embeddings.ts";
 import { retrieveContext } from "../lib/chat.ts";
+import { bridgeQuery } from "../lib/queryBridge.ts";
 
 type Question = { id: string; lang: string; q: string; expect: string[]; set?: string };
 type Row = { id: string; content: string; similarity: number };
@@ -76,7 +77,8 @@ async function main() {
     const rank = rows.findIndex((row) => isHit(row.content, question.expect)) + 1; // 0 = not found
     const uniqueTop3 = new Set(rows.slice(0, 3).map((row) => normalize(row.content))).size;
 
-    const context = await retrieveContext(question.q);
+    // Same query the app searches with: English questions get Spanish terms added.
+    const context = await retrieveContext(bridgeQuery(question.q));
     if (!context.ok) throw context.error;
     const contextHit = context.rankedMatches.some((match) => isHit(match.content, question.expect));
 
