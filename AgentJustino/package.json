@@ -7,15 +7,15 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test lib/*.test.ts",
-    "smoke": "node --env-file-if-exists=.env scripts/ollamaSmoke.ts",
-    "check-embeddings": "node --env-file-if-exists=.env scripts/checkEmbeddings.ts",
-    "reembed": "node --env-file-if-exists=.env scripts/reembed.ts",
-    "seed-docs": "node --env-file-if-exists=.env scripts/seedDocs.ts",
-    "ollama-balance": "node --env-file-if-exists=.env scripts/ollamaBalance.ts",
-    "eval:retrieval": "node --env-file-if-exists=.env scripts/evalRetrieval.ts",
-    "clean-docs": "node --env-file-if-exists=.env scripts/cleanDocuments.ts",
-    "reingest-pages": "node --env-file-if-exists=.env scripts/reingestPages.ts"
+    "test": "node --test lib/*.test.ts scripts/*.test.mjs scripts/lib/*.test.ts",
+    "smoke": "node scripts/run.mjs ollamaSmoke",
+    "check-embeddings": "node scripts/run.mjs checkEmbeddings",
+    "reembed": "node scripts/run.mjs reembed",
+    "seed-docs": "node scripts/run.mjs seedDocs",
+    "ollama-balance": "node scripts/run.mjs ollamaBalance",
+    "eval:retrieval": "node scripts/run.mjs evalRetrieval",
+    "clean-docs": "node scripts/run.mjs cleanDocuments",
+    "reingest-pages": "node scripts/run.mjs reingestPages"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
@@ -40,5 +40,8 @@
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.69.0",
     "vite": "^8.3.0"
+  },
+  "engines": {
+    "node": ">=22.18"
   }
 }
