@@ -28,6 +28,7 @@ node_modules/
 
 #Ignorar secrets
 .env*
+!.env.example
 
 # Supabase table backups (scripts/cleanDocuments.ts); may contain personal contact data
 backups/
