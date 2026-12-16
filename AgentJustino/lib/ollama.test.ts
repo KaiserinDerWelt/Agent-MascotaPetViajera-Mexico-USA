@@ -146,6 +146,7 @@ test("failures map to user-facing messages without vendor names", () => {
 // ---------------------------------------------------------------------------
 
 const ENV = { OLLAMA_UPSTREAM_URL: "http://upstream.test/", OLLAMA_UPSTREAM_TOKEN: "secret", OLLAMA_API_KEY: "cloud-key" };
+const OLLAMA_EMBED_ENV = { ...ENV, EMBED_BACKEND: "ollama" };
 
 function post(body: unknown, method = "POST") {
   return new Request("https://justino.test/api/ollama", {
@@ -171,9 +172,36 @@ test("proxy sends chat to Ollama Cloud with OLLAMA_API_KEY and clamps limits", a
   assert.equal(forwarded.options.num_ctx, 8192);
 });
 
-test("proxy sends embeddings to the self-hosted upstream with its own token", async () => {
+test("proxy embeds in-process by default, without calling any upstream", async () => {
   const calls: Call[] = [];
-  await handleOllamaProxy(post({ model: "all-minilm:22m", input: "x" }), "api/embed", ENV, fakeFetch(200, {}, calls));
+  const seen: string[][] = [];
+  const embed = async (texts: string[]) => {
+    seen.push(texts);
+    return texts.map(() => [0.1, 0.2]);
+  };
+  const response = await handleOllamaProxy(post({ model: "all-minilm:22m", input: "hola" }), "api/embed", ENV, fakeFetch(200, {}, calls), embed);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { model: "all-minilm:22m", embeddings: [[0.1, 0.2]] });
+  assert.deepEqual(seen, [["hola"]]);
+  assert.equal(calls.length, 0);
+});
+
+test("proxy validates local embedding input and reports a failed model load as 503", async () => {
+  const embed = async (texts: string[]) => texts.map(() => [0.1]);
+  const fetch = fakeFetch(200, {});
+  for (const input of [undefined, 42, [], ["a", 1], Array(33).fill("a")]) {
+    assert.equal((await handleOllamaProxy(post({ model: "all-minilm:22m", input }), "api/embed", ENV, fetch, embed)).status, 400);
+  }
+  assert.equal((await handleOllamaProxy(post({ model: "all-minilm:22m", input: ["a", "b"] }), "api/embed", ENV, fetch, embed)).status, 200);
+  const broken = async () => {
+    throw new Error("download failed");
+  };
+  assert.equal((await handleOllamaProxy(post({ model: "all-minilm:22m", input: "a" }), "api/embed", ENV, fetch, broken)).status, 503);
+});
+
+test("proxy sends embeddings to the self-hosted upstream with EMBED_BACKEND=ollama", async () => {
+  const calls: Call[] = [];
+  await handleOllamaProxy(post({ model: "all-minilm:22m", input: "x" }), "api/embed", OLLAMA_EMBED_ENV, fakeFetch(200, {}, calls));
   assert.equal(calls[0].url, "http://upstream.test/api/embed");
   assert.equal((calls[0].init?.headers as Record<string, string>).Authorization, "Bearer secret");
 });
@@ -200,11 +228,11 @@ test("proxy blocks admin endpoints, other models, GET and bad JSON", async () =>
 });
 
 test("proxy returns 503 without an upstream and 502 when it is down", async () => {
-  assert.equal((await handleOllamaProxy(post({ model: "all-minilm:22m" }), "api/embed", {})).status, 503);
+  assert.equal((await handleOllamaProxy(post({ model: "all-minilm:22m" }), "api/embed", { EMBED_BACKEND: "ollama" })).status, 503);
   const down = async () => {
     throw new TypeError("fetch failed");
   };
-  assert.equal((await handleOllamaProxy(post({ model: "all-minilm:22m", input: "x" }), "api/embed", ENV, down)).status, 502);
+  assert.equal((await handleOllamaProxy(post({ model: "all-minilm:22m", input: "x" }), "api/embed", OLLAMA_EMBED_ENV, down)).status, 502);
 });
 
 test("proxy model allowlist: explicit list wins over app config", () => {

@@ -2,11 +2,15 @@
 // dev server in vite.config.ts). The browser never sees any key.
 //
 // - /api/chat  → Ollama Cloud (https://ollama.com), with Authorization: Bearer OLLAMA_API_KEY.
-// - /api/embed → local/self-hosted Ollama (OLLAMA_EMBED_UPSTREAM_URL), because Ollama Cloud
-//                has no embedding models. Self-hosted Ollama has no authentication, so this
-//                proxy only forwards these two endpoints, for allowlisted models, with limits.
+// - /api/embed → computed in this process with all-MiniLM-L6-v2 (lib/localEmbed.ts), because
+//                Ollama Cloud has no embedding models. Set EMBED_BACKEND=ollama to forward to a
+//                self-hosted Ollama (OLLAMA_EMBED_UPSTREAM_URL) instead. Self-hosted Ollama has no
+//                authentication, so this proxy only forwards these two endpoints, for
+//                allowlisted models, with limits.
 
 export type ProxyEnv = {
+  /** "local" (default): embed in-process. "ollama": forward to OLLAMA_EMBED_UPSTREAM_URL. */
+  EMBED_BACKEND?: string;
   OLLAMA_API_KEY?: string;
   /** Chat upstream. Default https://ollama.com. */
   OLLAMA_CHAT_UPSTREAM_URL?: string;
@@ -22,9 +26,11 @@ export type ProxyEnv = {
 };
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+export type LocalEmbedder = (texts: string[]) => Promise<number[][]>;
 
 const ALLOWED_PATHS = new Set(["api/embed", "api/chat"]);
 const MAX_BODY_BYTES = 64 * 1024;
+const MAX_EMBED_INPUTS = 32;
 const MAX_PREDICT = 512;
 const MAX_CTX = 8192;
 export const UPSTREAM_TIMEOUT_MS = 85000;
@@ -57,6 +63,33 @@ function isOllamaCloud(url: string): boolean {
   }
 }
 
+export function embedBackend(env: ProxyEnv): "local" | "ollama" {
+  return env.EMBED_BACKEND?.trim().toLowerCase() === "ollama" ? "ollama" : "local";
+}
+
+const defaultLocalEmbedder: LocalEmbedder = async (texts) => (await import("./localEmbed.ts")).localEmbed(texts);
+
+/** Answers /api/embed in-process, in Ollama's response shape ({ model, embeddings }). */
+async function embedLocally(body: Record<string, unknown>, embed: LocalEmbedder): Promise<Response> {
+  const input = body.input;
+  const texts = typeof input === "string" ? [input] : input;
+  if (
+    !Array.isArray(texts) ||
+    texts.length === 0 ||
+    texts.length > MAX_EMBED_INPUTS ||
+    !texts.every((text) => typeof text === "string")
+  ) {
+    return json(400, { error: `input must be a string or 1-${MAX_EMBED_INPUTS} strings` });
+  }
+
+  try {
+    return json(200, { model: body.model, embeddings: await embed(texts as string[]) });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return json(503, { error: `Local embedding model unavailable: ${message}` });
+  }
+}
+
 /** Where a path goes and which Bearer token (if any) to send. */
 export function resolveUpstream(path: string, env: ProxyEnv): { url: string; token?: string } | null {
   const url = (
@@ -76,16 +109,20 @@ export async function handleOllamaProxy(
   path: string,
   env: ProxyEnv,
   fetchImpl: FetchLike = globalThis.fetch,
+  localEmbedder: LocalEmbedder = defaultLocalEmbedder,
 ): Promise<Response> {
   if (request.method !== "POST") return json(405, { error: "Method not allowed" });
 
   const normalizedPath = path.replace(/^\/+|\/+$/g, "");
   if (!ALLOWED_PATHS.has(normalizedPath)) return json(404, { error: "Not found" });
 
-  const upstream = resolveUpstream(normalizedPath, env);
-  if (!upstream) return json(503, { error: "Ollama upstream is not configured" });
-  if (isOllamaCloud(upstream.url) && !upstream.token) {
-    return json(503, { error: "OLLAMA_API_KEY is not configured on the server" });
+  const local = normalizedPath === "api/embed" && embedBackend(env) === "local";
+  const upstream = local ? null : resolveUpstream(normalizedPath, env);
+  if (!local) {
+    if (!upstream) return json(503, { error: "Ollama upstream is not configured" });
+    if (isOllamaCloud(upstream.url) && !upstream.token) {
+      return json(503, { error: "OLLAMA_API_KEY is not configured on the server" });
+    }
   }
 
   const raw = await request.text();
@@ -103,6 +140,9 @@ export async function handleOllamaProxy(
   if (typeof body.model !== "string" || !allowedModels(env).has(body.model)) {
     return json(403, { error: "Model not allowed" });
   }
+
+  if (local) return embedLocally(body, localEmbedder);
+  if (!upstream) return json(503, { error: "Ollama upstream is not configured" });
 
   if (normalizedPath === "api/chat") {
     const options = (body.options && typeof body.options === "object" ? body.options : {}) as Record<string, unknown>;

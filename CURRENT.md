@@ -13,17 +13,17 @@ Current state of the project as of **November 5, 2026**. For the project's purpo
 Justino is a **single-page React app that runs the RAG pipeline in the browser**. Models run on **[Ollama](https://ollama.com)**:
 
 - **Answers** come from **Ollama Cloud** (`https://ollama.com/api/chat`, model `glm-5.3-flash`). This needs `OLLAMA_API_KEY` **and prepaid usage credits**: Ollama Cloud is not free (see [§3.3](#33-ollama-cloud-credits-required-for-model-answers)).
-- **Embeddings** come from a **self-hosted Ollama** (`all-minilm:22m`), because Ollama Cloud has no embedding models.
+- **Embeddings** are computed **inside the server-side proxy** with [Transformers.js](https://huggingface.co/docs/transformers.js) running `all-MiniLM-L6-v2` (the same model as Ollama's `all-minilm:22m`), because Ollama Cloud has no embedding models. No Ollama host or laptop is needed. Set `EMBED_BACKEND=ollama` to use a self-hosted Ollama instead.
 
-The browser always calls the same-origin path `/ollama/*` and never sees the API key. The server-side proxy [`lib/ollamaProxy.ts`](AgentJustino/lib/ollamaProxy.ts) sends `api/chat` to Ollama Cloud with `Authorization: Bearer $OLLAMA_API_KEY`, and `api/embed` to the self-hosted Ollama:
+The browser always calls the same-origin path `/ollama/*` and never sees the API key. The server-side proxy [`lib/ollamaProxy.ts`](AgentJustino/lib/ollamaProxy.ts) sends `api/chat` to Ollama Cloud with `Authorization: Bearer $OLLAMA_API_KEY`, and answers `api/embed` itself with [`lib/localEmbed.ts`](AgentJustino/lib/localEmbed.ts):
 
-- **Development:** the Vite dev server runs that proxy (`vite.config.ts`). Embeddings go to `http://localhost:11434`.
-- **Production:** `vercel.json` sends `/ollama/*` to the Vercel function [`api/ollama.ts`](AgentJustino/api/ollama.ts). Embeddings go to `OLLAMA_EMBED_UPSTREAM_URL` (see [§8](#8-development-and-deployment)).
+- **Development:** the Vite dev server runs that proxy (`vite.config.ts`).
+- **Production:** `vercel.json` sends `/ollama/*` to the Vercel function [`api/ollama.ts`](AgentJustino/api/ollama.ts) (see [§8](#8-development-and-deployment)).
 
 ```
 Browser (React + MUI)
   │
-  ├─ 1. Question ──► /ollama/api/embed   self-hosted Ollama, all-minilm:22m  → 384-dim vector
+  ├─ 1. Question ──► /ollama/api/embed   in-process all-MiniLM-L6-v2       → 384-dim vector
   │
   ├─ 2. Vector ────► Supabase  rpc("match_documents", match_count: 3)
   │                  pgvector cosine search over public.documents
@@ -44,7 +44,7 @@ Browser (React + MUI)
 | Vector store | Supabase (Postgres + pgvector), `@supabase/supabase-js` 2 |
 | PDF parsing | `pdfjs-dist` 6 (in the browser) |
 | Hosting | Vercel (static Vite build + one proxy function, `api/ollama.ts`) |
-| Model hosts | Ollama Cloud for answers; self-hosted Ollama for embeddings (see [§8](#8-development-and-deployment)) |
+| Model hosts | Ollama Cloud for answers; embeddings in the Vercel function with Transformers.js (see [§8](#8-development-and-deployment)) |
 
 Justino used Hugging Face Inference Providers until November 2026. It moved to Ollama because Hugging Face no longer includes free credits. The migration plan and its reasoning are in [`docs/ollama-migration-plan.md`](docs/ollama-migration-plan.md).
 
@@ -60,7 +60,7 @@ Justino used Hugging Face Inference Providers until November 2026. It moved to O
 ├── MascotaPet.JPG
 └── AgentJustino/             The app
     ├── index.html
-    ├── vite.config.ts        Includes the dev proxy /ollama → localhost:11434
+    ├── vite.config.ts        Includes the dev proxy /ollama (same code as production)
     ├── vercel.json           Production rewrite /ollama/* → api/ollama.ts
     ├── env.d.ts              Typed VITE_* environment variables
     ├── src/
@@ -172,7 +172,7 @@ If the prompt or the replies change later, regenerate the dataset.
 
 ### 3.3 Ollama Cloud credits (required for model answers)
 
-**Ollama Cloud is not free.** Model answers only work if the Ollama account that owns `OLLAMA_API_KEY` has usage credits. Without them, every chat request returns **HTTP 402**, and Justino falls back to answers built from the document text. Embeddings aren't affected: they run on the self-hosted Ollama, which is free.
+**Ollama Cloud is not free.** Model answers only work if the Ollama account that owns `OLLAMA_API_KEY` has usage credits. Without them, every chat request returns **HTTP 402**, and Justino falls back to answers built from the document text. Embeddings aren't affected: they run in the app's own server function, which is free.
 
 #### Current state (checked 2026-11-11)
 
@@ -229,14 +229,14 @@ No code change or redeploy is needed: the next question uses the credits.
 
 #### Free alternative
 
-Run the answer model on your own Ollama instead. For example, set `OLLAMA_CHAT_UPSTREAM_URL` to the same self-hosted Ollama used for embeddings, and `VITE_OLLAMA_CHAT_MODEL=gemma3:4b`. It costs nothing, but it only works while that machine is on, and answers are slower: about 20 seconds per answer on an Apple Silicon laptop once the model is loaded. See [§8](#8-development-and-deployment).
+Run the answer model on your own Ollama instead. For example, set `OLLAMA_CHAT_UPSTREAM_URL` to a self-hosted Ollama, and `VITE_OLLAMA_CHAT_MODEL=gemma3:4b`. It costs nothing, but it only works while that machine is on, and answers are slower: about 20 seconds per answer on an Apple Silicon laptop once the model is loaded. See [§8](#8-development-and-deployment).
 
 ### What the user sees when something fails
 
 | Message in the chat | Cause |
 |---|---|
-| "…Mi cerebro de perrito está tomando una siesta…" | The self-hosted Ollama is unreachable or timed out on the embedding call: Ollama isn't running, the tunnel or host is down, or `OLLAMA_EMBED_UPSTREAM_URL` isn't set in Vercel. |
-| "…Algo de mi configuración no está listo…" | The embedding model isn't installed on the Ollama host. Run `ollama pull all-minilm:22m`. |
+| "…Mi cerebro de perrito está tomando una siesta…" | The embedding call failed or timed out. With the default in-process embedder, the function couldn't download or load the model (check the Vercel function logs for "Local embedding model unavailable"). With `EMBED_BACKEND=ollama`: Ollama isn't running, the tunnel or host is down, or `OLLAMA_EMBED_UPSTREAM_URL` isn't set in Vercel. |
+| "…Algo de mi configuración no está listo…" | Only with `EMBED_BACKEND=ollama`: the embedding model isn't installed on the Ollama host. Run `ollama pull all-minilm:22m`. |
 | "…no logré conectarme a la base de información de SENASICA…" | Supabase unreachable (paused project, wrong URL) or `match_documents` returned an error. |
 | "Todavía no tengo información de SENASICA cargada…" | The search worked, but the `documents` table is empty. |
 | Reply labeled "Respuesta basada en evidencia (modelo no disponible)" | Retrieval worked, but no answer model responded. The reason is logged in the browser console. |
@@ -277,7 +277,7 @@ The vector size **must be 384** to match `all-MiniLM-L6-v2`. The vectors already
 
 ## 6. Maintenance scripts
 
-These live in [`AgentJustino/scripts/`](AgentJustino/scripts/). Run them from `AgentJustino/`. Node 24 runs TypeScript directly, and the npm scripts load `.env`. Scripts call Ollama directly, not through `/ollama`. Chat goes to Ollama Cloud with `OLLAMA_API_KEY` from `.env`. Embeddings go to `OLLAMA_BASE_URL` (default `http://localhost:11434`).
+These live in [`AgentJustino/scripts/`](AgentJustino/scripts/). Run them from `AgentJustino/`. Node 24 runs TypeScript directly, and the npm scripts load `.env`. Scripts call the models directly, not through `/ollama`. Chat goes to Ollama Cloud with `OLLAMA_API_KEY` from `.env`. Embeddings use the same in-process `all-MiniLM-L6-v2` as production (first run downloads ~90 MB), or `OLLAMA_BASE_URL` (default `http://localhost:11434`) with `EMBED_BACKEND=ollama`.
 
 | Command | What it does |
 |---|---|
@@ -306,7 +306,9 @@ Create `AgentJustino/.env`. It's ignored by git, so never commit it.
 | `VITE_OLLAMA_FALLBACK_MODELS` | No | Comma-separated fallback models. Default `gpt-oss:20b`. |
 | `VITE_LLM_MAX_MODEL_CALLS` | No | Most chat calls per question (default `2`) |
 | `VITE_LLM_TIMEOUT_MS` | No | Timeout per chat call (default `60000`) |
-| `OLLAMA_BASE_URL` | No | Scripts and the dev proxy only: self-hosted Ollama for embeddings. Default `http://localhost:11434`. |
+| `EMBED_BACKEND` | No | `local` (default): embeddings run in-process with Transformers.js. `ollama`: use a self-hosted Ollama (`OLLAMA_BASE_URL` in dev and scripts, `OLLAMA_EMBED_UPSTREAM_URL` on Vercel). |
+| `EMBED_DTYPE` | No | Precision of the in-process model: `fp32` (default, ~90 MB), `fp16` or `q8` (~23 MB, faster cold start, slightly different vectors). Re-embed after changing it. |
+| `OLLAMA_BASE_URL` | No | Only with `EMBED_BACKEND=ollama`: self-hosted Ollama for embeddings in scripts and the dev proxy. Default `http://localhost:11434`. |
 | `OLLAMA_CHAT_BASE_URL` | No | Scripts only: send chat somewhere other than Ollama Cloud, for example `http://localhost:11434`. |
 | `SUPABASE_SERVICE_ROLE_KEY` | No | `npm run reembed` only. **Never** prefix it with `VITE_`, or it ends up in the browser bundle. |
 
@@ -315,8 +317,9 @@ Create `AgentJustino/.env`. It's ignored by git, so never commit it.
 | Variable | Required | Purpose |
 |---|---|---|
 | `OLLAMA_API_KEY` | Yes | Ollama Cloud API key for the answer model |
-| `OLLAMA_EMBED_UPSTREAM_URL` | Yes | Self-hosted Ollama for embeddings, for example the Cloudflare Tunnel URL of the machine running Ollama. `OLLAMA_UPSTREAM_URL` is also accepted. |
-| `OLLAMA_UPSTREAM_TOKEN` | Recommended | Sent as `Authorization: Bearer …` to the reverse proxy in front of the self-hosted Ollama |
+| `EMBED_BACKEND` | No | Leave unset for in-process embeddings. Set to `ollama` to use `OLLAMA_EMBED_UPSTREAM_URL`. |
+| `OLLAMA_EMBED_UPSTREAM_URL` | No | Only with `EMBED_BACKEND=ollama`: self-hosted Ollama for embeddings, for example the Cloudflare Tunnel URL of the machine running Ollama. `OLLAMA_UPSTREAM_URL` is also accepted. |
+| `OLLAMA_UPSTREAM_TOKEN` | With a self-hosted upstream | Sent as `Authorization: Bearer …` to the reverse proxy in front of the self-hosted Ollama |
 | `OLLAMA_CHAT_UPSTREAM_URL` | No | Send chat somewhere other than `https://ollama.com`, for example a self-hosted Ollama serving the LoRA model |
 | `OLLAMA_ALLOWED_MODELS` | No | Comma-separated model allowlist. Defaults to the embed, chat and fallback models above. |
 
@@ -331,13 +334,13 @@ Vite reads `.env` only when it starts. **Restart `npm run dev` after changing it
 ### Local
 ```bash
 # Once: install Ollama (https://ollama.com) and pull the models
-ollama pull all-minilm:22m   # embeddings, ~46 MB (answers come from Ollama Cloud)
+# Embeddings need no Ollama: the first question downloads all-MiniLM-L6-v2 (~90 MB) once.
 # add OLLAMA_API_KEY=<your key> to AgentJustino/.env
 
 cd AgentJustino
 npm install
-npm run smoke     # check Ollama: local embedding + cloud chat
-npm run dev       # http://localhost:5173 (/ollama: chat → Ollama Cloud, embed → localhost:11434)
+npm run smoke     # check one embedding + one cloud chat call
+npm run dev       # http://localhost:5173 (/ollama: chat → Ollama Cloud, embed → in-process model)
 npm run build     # production build into dist/
 npm run preview   # serve the production build (no /ollama proxy, so no model answers)
 npm test          # scope guard, prompt, Ollama client and proxy tests (no network)
@@ -349,14 +352,23 @@ npm test          # scope guard, prompt, Ollama client and proxy tests (no netwo
 - Add the `VITE_*` variables and the Vercel-only `OLLAMA_*` variables under **Settings → Environment Variables**, then **redeploy**. `VITE_*` values are built into the bundle, so changing them has no effect until the next deploy.
 - `vercel.json` rewrites `/ollama/*` to `api/ollama.ts` and allows it to run for up to 90 seconds.
 
-### Where Ollama runs in production
+### Where the models run in production
 
-Answers come from Ollama Cloud, so production only needs `OLLAMA_API_KEY` for them. **Embeddings still need a self-hosted Ollama** that the Vercel function can reach. It only runs `all-minilm:22m` (23M parameters), so any small machine works. The code is the same for every option; only `OLLAMA_EMBED_UPSTREAM_URL` and the token change.
+Answers come from Ollama Cloud, so production only needs `OLLAMA_API_KEY` (and credits) for them.
+
+**Embeddings run inside the Vercel function** `api/ollama.ts`, with Transformers.js and ONNX Runtime on CPU. Nothing else has to be online, so the site works without a laptop or tunnel.
+
+- The model files (`Xenova/all-MiniLM-L6-v2`, ~90 MB in fp32) are downloaded from Hugging Face on the first embedding after a cold start, into `/tmp`, and pinned to one commit (`LOCAL_EMBED_REVISION` in [`lib/localEmbed.ts`](AgentJustino/lib/localEmbed.ts)). Warm requests take a few milliseconds.
+- `vercel.json` keeps the function under Vercel's 250 MB limit (about 70 MB) by excluding ONNX Runtime's macOS, Windows, Linux arm64 and GPU binaries. `.npmrc` skips ONNX Runtime's CUDA download during `npm install`.
+- The stored vectors must come from the same pipeline. After switching from Ollama, run `npm run reembed -- --yes` once (see [§6](#6-maintenance-scripts)).
+
+To use a self-hosted Ollama for embeddings instead, set `EMBED_BACKEND=ollama`, `OLLAMA_EMBED_UPSTREAM_URL` and `OLLAMA_UPSTREAM_TOKEN`:
 
 | Option | Cost | Notes |
 |---|---|---|
-| **Laptop + Cloudflare Tunnel or ngrok** (current choice) | Free | Works only while the laptop is on. Good for demos. |
-| CPU VPS | Low monthly cost | Always on. A small CPU is enough for embeddings. |
+| **In-process (default)** | Free | Always on, no extra host. |
+| Laptop + Cloudflare Tunnel or ngrok | Free | Works only while the laptop is on. |
+| CPU VPS | Low monthly cost | Always on. |
 | GPU VM | Per hour | Only needed to self-host the LoRA answer model. |
 
 To set up the laptop option, run Ollama locally and expose it through a tunnel with a reverse proxy (Caddy or nginx) that checks the bearer token. Then set `OLLAMA_EMBED_UPSTREAM_URL`, `OLLAMA_UPSTREAM_TOKEN` and `OLLAMA_API_KEY` in Vercel. **Never expose port 11434 directly.** Ollama has no authentication, and its API can pull and delete models.
@@ -373,7 +385,7 @@ The proxy only forwards `POST /api/embed` and `POST /api/chat` for allowlisted m
 
 | Issue | Impact | Notes |
 |---|---|---|
-| **Self-hosted Ollama must be up for embeddings** | While it's down or the tunnel is closed, in-scope questions fail at the embedding step. Greetings and out-of-scope replies still work. | Run `npm run smoke` before demos. For an always-on site, move the embedding Ollama to a small VPS (see [§8](#8-development-and-deployment)). |
+| Embedding cold start | The first question after the function goes idle downloads the embedding model (~90 MB) before answering. | Adds a few seconds once per cold start. Set `EMBED_DTYPE=q8` for a ~23 MB download (then re-embed). Hugging Face must be reachable from Vercel. |
 | **Ollama Cloud has no credits** (HTTP 402 on every model) | Every in-scope answer falls back to document text. Greetings and out-of-scope replies still work. | Ollama Cloud is pay per token, with no free allowance on this account (checked 2026-11-11: $0.00 included, $0.00 purchased). Add credits, or self-host the answer model. See [§3.3](#33-ollama-cloud-credits-required-for-model-answers). |
 | Ollama Cloud concurrency | Pay as you go and Pro allow 3 concurrent requests. Extra requests queue, and are rejected when the queue is full. | Rejected answers fall back to document text. Max allows 10. |
 | **Supabase free-tier pausing** | No documents can be searched while the project is paused | The project was paused and has been restored. The documents survived. Use it regularly, and check it before demos. |

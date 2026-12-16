@@ -1,9 +1,8 @@
-// Read-only check: are the vectors stored in Supabase compatible with Ollama's embeddings?
+// Read-only check: are the vectors stored in Supabase compatible with the current embedder?
 // Re-embeds a sample of rows and prints the cosine similarity with the stored vector.
 // Run: npm run check-embeddings [-- <sampleSize>]
 import { ensureSupabaseConfigured } from "../lib/supabase.ts";
-import { generateEmbedding } from "../lib/embeddings.ts";
-import { resolveEmbedModel, resolveOllamaBaseUrl } from "../lib/ollama.ts";
+import { describeEmbedder, generateEmbedding } from "../lib/embeddings.ts";
 
 const THRESHOLD = 0.99;
 
@@ -28,7 +27,7 @@ function cosine(a: number[], b: number[]): number {
 
 async function main() {
   const sampleSize = Number.parseInt(process.argv[2] ?? "20", 10) || 20;
-  console.log(`Ollama: ${resolveOllamaBaseUrl()} · modelo: ${resolveEmbedModel()} · muestra: ${sampleSize}`);
+  console.log(`Embeddings: ${describeEmbedder()} · muestra: ${sampleSize}`);
 
   const { data, error } = await ensureSupabaseConfigured()
     .from("documents")

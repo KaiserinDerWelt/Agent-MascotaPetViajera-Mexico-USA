@@ -43,16 +43,15 @@ Justino responde en español de México, de forma breve y clara, usando **solo**
 ## ⚙️ ¿Cómo funciona?
 Justino usa **RAG (Retrieval-Augmented Generation)**:
 1. Los PDF de SENASICA se dividen en fragmentos y se guardan en **Supabase** (pgvector) junto con su *embedding*.
-2. Cuando escribes una pregunta, se convierte en un *embedding* con **Ollama** (`all-MiniLM-L6-v2`).
+2. Cuando escribes una pregunta, se convierte en un *embedding* con `all-MiniLM-L6-v2`, que corre dentro del propio servidor de la app (Transformers.js).
 3. Se buscan los fragmentos más parecidos en Supabase.
 4. Un modelo de lenguaje abierto en **Ollama Cloud** (`glm-5.3-flash`, de pago por uso: requiere créditos) redacta la respuesta usando solo esos fragmentos. Si el modelo no está disponible, Justino responde con el texto de los documentos.
 
-**Tecnologías:** React 19 · TypeScript · Vite · Material UI · Ollama · Supabase (pgvector) · Vercel.
+**Tecnologías:** React 19 · TypeScript · Vite · Material UI · Ollama · Transformers.js · Supabase (pgvector) · Vercel.
 
 ## 🚀 Ejecutarlo localmente
 ```bash
-# instala Ollama (https://ollama.com) y descarga los modelos
-ollama pull all-minilm:22m
+# los embeddings no necesitan Ollama: la primera pregunta descarga all-MiniLM-L6-v2 (~90 MB)
 # agrega OLLAMA_API_KEY=<tu llave> a AgentJustino/.env (ollama.com → Settings → API keys)
 
 cd AgentJustino
@@ -105,16 +104,15 @@ Justino answers in Mexican Spanish, briefly and clearly, using **only** the info
 ## ⚙️ How it works
 Justino uses **RAG (Retrieval-Augmented Generation)**:
 1. SENASICA PDFs are split into chunks and stored in **Supabase** (pgvector) along with their embeddings.
-2. Your question is turned into an embedding with **Ollama** (`all-MiniLM-L6-v2`).
+2. Your question is turned into an embedding with `all-MiniLM-L6-v2`, running inside the app's own server function (Transformers.js).
 3. Supabase returns the most similar chunks.
 4. An open language model on **Ollama Cloud** (`glm-5.3-flash`, pay per use: needs credits) writes the answer using only those chunks. If the model is unavailable, Justino answers with text from the documents instead.
 
-**Stack:** React 19 · TypeScript · Vite · Material UI · Ollama · Supabase (pgvector) · Vercel.
+**Stack:** React 19 · TypeScript · Vite · Material UI · Ollama · Transformers.js · Supabase (pgvector) · Vercel.
 
 ## 🚀 Run it locally
 ```bash
-# install Ollama (https://ollama.com) and pull the models
-ollama pull all-minilm:22m
+# embeddings need no Ollama: the first question downloads all-MiniLM-L6-v2 (~90 MB)
 # add OLLAMA_API_KEY=<your key> to AgentJustino/.env (ollama.com → Settings → API keys)
 
 cd AgentJustino

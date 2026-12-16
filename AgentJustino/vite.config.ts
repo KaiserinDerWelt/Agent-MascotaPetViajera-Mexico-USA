@@ -15,7 +15,8 @@ function readBody(req: IncomingMessage): Promise<string> {
 /**
  * Dev: serve /ollama/* with the same proxy code as production (api/ollama.ts), so
  * chat goes to Ollama Cloud with OLLAMA_API_KEY added here, server-side, and
- * embeddings go to the local Ollama. The key never reaches the browser.
+ * embeddings run in this process (or go to the local Ollama with EMBED_BACKEND=ollama).
+ * The key never reaches the browser.
  */
 function ollamaDevProxy(env: ProxyEnv): Plugin {
   return {

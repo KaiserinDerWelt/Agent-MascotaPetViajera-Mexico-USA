@@ -3,8 +3,7 @@
 // Back up first: Supabase dashboard -> Table editor -> documents -> Export CSV.
 // Run: npm run reembed -- --yes
 import { createClient } from "@supabase/supabase-js";
-import { generateEmbedding } from "../lib/embeddings.ts";
-import { resolveEmbedModel } from "../lib/ollama.ts";
+import { describeEmbedder, generateEmbedding } from "../lib/embeddings.ts";
 
 const PAGE_SIZE = 500;
 
@@ -22,7 +21,7 @@ async function main() {
   }
 
   const supabase = createClient(url, serviceKey, { auth: { persistSession: false } });
-  console.log(`Re-embebiendo con ${resolveEmbedModel()}…`);
+  console.log(`Re-embebiendo con ${describeEmbedder()}…`);
 
   let updated = 0;
   for (let from = 0; ; from += PAGE_SIZE) {
