@@ -45,10 +45,10 @@ as $$
 $$;
 
 -- 5) Row Level Security
---    The app uses the public anon key from the browser, so anon needs
---    read + insert (PDF upload). Delete is only needed by scripts/repairChunks.ts.
---    NOTE: anyone with the anon key can do these actions. Fine for a hackathon
---    demo; tighten before going public.
+--    The browser uses the public anon key, so anon may only READ documents and call
+--    match_documents. All writes go through the service role key, which bypasses RLS:
+--      - api/documents.ts (Vercel function, needs DOCS_ADMIN_TOKEN from the caller)
+--      - scripts/seedDocs.ts, scripts/repairChunks.ts, scripts/reembed.ts
 alter table public.documents enable row level security;
 
 drop policy if exists "documents_select_anon" on public.documents;
@@ -57,16 +57,12 @@ create policy "documents_select_anon"
   to anon, authenticated
   using (true);
 
+-- Older versions of this file let anon insert and delete. Remove those policies.
 drop policy if exists "documents_insert_anon" on public.documents;
-create policy "documents_insert_anon"
-  on public.documents for insert
-  to anon, authenticated
-  with check (true);
-
 drop policy if exists "documents_delete_anon" on public.documents;
-create policy "documents_delete_anon"
-  on public.documents for delete
-  to anon, authenticated
-  using (true);
+
+-- Defense in depth: even if a permissive policy is added later, anon has no write grants.
+revoke insert, update, delete, truncate on table public.documents from anon, authenticated;
+grant select on table public.documents to anon, authenticated;
 
 grant execute on function public.match_documents(extensions.vector, int) to anon, authenticated;

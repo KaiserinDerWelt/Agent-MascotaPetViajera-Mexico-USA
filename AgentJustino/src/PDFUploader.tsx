@@ -17,9 +17,11 @@ function PDFUploader() {
 
     setLoading(true);
     try {
+      const adminToken = window.prompt("Token de administrador (DOCS_ADMIN_TOKEN)")?.trim();
+      if (!adminToken) return;
       const text = await readPDF(file);
-      await uploadDocs([text]);
-      alert("PDF procesado y guardado ✅");
+      const count = await uploadDocs([text], adminToken);
+      alert(`PDF procesado y guardado ✅ (${count} fragmentos)`);
     } catch (err) {
       console.error(err);
       const message = err instanceof Error ? err.message : "Error al procesar el PDF";

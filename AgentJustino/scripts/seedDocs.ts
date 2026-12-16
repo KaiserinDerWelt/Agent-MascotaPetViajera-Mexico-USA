@@ -1,5 +1,6 @@
 // Inserts one test document. Run: npm run seed-docs
-import { ensureSupabaseConfigured } from "../lib/supabase.ts";
+// Needs SUPABASE_SERVICE_ROLE_KEY in .env: the anon key cannot insert (by design).
+import { createAdminClient } from "../lib/supabaseAdmin.ts";
 import { generateEmbedding } from "../lib/embeddings.ts";
 
 async function seedDocs() {
@@ -9,7 +10,7 @@ async function seedDocs() {
   const embedding = await generateEmbedding(text);
 
   // 2. Insert into Supabase
-  const { error } = await ensureSupabaseConfigured().from("documents").insert({ content: text, embedding });
+  const { error } = await createAdminClient().from("documents").insert({ content: text, embedding });
 
   if (error) {
     console.error("Error al insertar documento:", error.message);
