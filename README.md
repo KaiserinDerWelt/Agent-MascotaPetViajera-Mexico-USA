@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://agent-mascota-pet-viajera-mexico-us.vercel.app/"><b>Try Justino</b></a>
+  <a href="https://agent-mascota-pet-viajera-mexico-us.vercel.app/?lang=en"><b>Try Justino</b></a>
   ·
   <a href="CURRENT.md">Technical documentation</a>
 </p>
