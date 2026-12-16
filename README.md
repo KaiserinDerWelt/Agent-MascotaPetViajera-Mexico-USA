@@ -50,17 +50,15 @@ Justino usa **RAG (Retrieval-Augmented Generation)**:
 **Tecnologías:** React 19 · TypeScript · Vite · Material UI · Ollama · Transformers.js · Supabase (pgvector) · Vercel.
 
 ## 🚀 Ejecutarlo localmente
+Necesitas **Node 22.18 o más nuevo** (recomendado 24: `nvm install && nvm use` lee `.nvmrc`). No hace falta instalar Ollama: los *embeddings* corren dentro de la app y las respuestas vienen de Ollama Cloud.
 ```bash
-# los embeddings no necesitan Ollama: la primera pregunta descarga all-MiniLM-L6-v2 (~90 MB)
-# agrega OLLAMA_API_KEY=<tu llave> a AgentJustino/.env (ollama.com → Settings → API keys)
-
 cd AgentJustino
+cp .env.example .env   # llena VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY y OLLAMA_API_KEY
 npm install
-# crea AgentJustino/.env con tus llaves de Supabase (ver CURRENT.md)
-npm run smoke   # revisa que Ollama responda
-npm run dev
+npm run smoke          # revisa que los modelos respondan
+npm run dev            # http://localhost:5173/
 ```
-Abre http://localhost:5173/. La guía completa de configuración, la base de datos y el despliegue está en **[CURRENT.md](CURRENT.md)**.
+`http://localhost:5173/api/health` (y `/api/health` en producción) muestra si falta alguna configuración. La guía completa de configuración, la base de datos y el despliegue está en **[CURRENT.md](CURRENT.md)**.
 
 ## 🌍 Escalabilidad
 Aunque hoy el enfoque es **México ↔ USA**, el proyecto es **escalable a decenas de países** para los que SENASICA emite certificados de importación y exportación de mascotas vía aérea.
@@ -111,17 +109,15 @@ Justino uses **RAG (Retrieval-Augmented Generation)**:
 **Stack:** React 19 · TypeScript · Vite · Material UI · Ollama · Transformers.js · Supabase (pgvector) · Vercel.
 
 ## 🚀 Run it locally
+You need **Node 22.18 or newer** (24 recommended: `nvm install && nvm use` reads `.nvmrc`). No Ollama install is needed: embeddings run inside the app and answers come from Ollama Cloud.
 ```bash
-# embeddings need no Ollama: the first question downloads all-MiniLM-L6-v2 (~90 MB)
-# add OLLAMA_API_KEY=<your key> to AgentJustino/.env (ollama.com → Settings → API keys)
-
 cd AgentJustino
+cp .env.example .env   # fill in VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY and OLLAMA_API_KEY
 npm install
-# create AgentJustino/.env with your Supabase keys (see CURRENT.md)
-npm run smoke   # check that Ollama answers
-npm run dev
+npm run smoke          # check that the models answer
+npm run dev            # http://localhost:5173/
 ```
-Open http://localhost:5173/. The full setup, database and deployment guide is in **[CURRENT.md](CURRENT.md)**.
+`http://localhost:5173/api/health` (and `/api/health` in production) shows whether any setting is missing. The full setup, database and deployment guide is in **[CURRENT.md](CURRENT.md)**.
 
 ## 🌍 Scalability
 While the current focus is **Mexico ↔ USA**, the project can **scale to dozens of countries** for which SENASICA issues import and export certificates for pets traveling by air.
