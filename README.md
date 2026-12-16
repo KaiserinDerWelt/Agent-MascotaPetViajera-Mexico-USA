@@ -43,25 +43,22 @@ Justino responde en español de México, de forma breve y clara, usando **solo**
 ## ⚙️ ¿Cómo funciona?
 Justino usa **RAG (Retrieval-Augmented Generation)**:
 1. Los PDF de SENASICA se dividen en fragmentos y se guardan en **Supabase** (pgvector) junto con su *embedding*.
-2. Cuando escribes una pregunta, se convierte en un *embedding* con **Ollama** (`all-MiniLM-L6-v2`).
+2. Cuando escribes una pregunta, se convierte en un *embedding* con `all-MiniLM-L6-v2`, que corre dentro del propio servidor de la app (Transformers.js).
 3. Se buscan los fragmentos más parecidos en Supabase.
 4. Un modelo de lenguaje abierto en **Ollama Cloud** (`glm-5.3-flash`, de pago por uso: requiere créditos) redacta la respuesta usando solo esos fragmentos. Si el modelo no está disponible, Justino responde con el texto de los documentos.
 
-**Tecnologías:** React 19 · TypeScript · Vite · Material UI · Ollama · Supabase (pgvector) · Vercel.
+**Tecnologías:** React 19 · TypeScript · Vite · Material UI · Ollama · Transformers.js · Supabase (pgvector) · Vercel.
 
 ## 🚀 Ejecutarlo localmente
+Necesitas **Node 22.18 o más nuevo** (recomendado 24: `nvm install && nvm use` lee `.nvmrc`). No hace falta instalar Ollama: los *embeddings* corren dentro de la app y las respuestas vienen de Ollama Cloud.
 ```bash
-# instala Ollama (https://ollama.com) y descarga los modelos
-ollama pull all-minilm:22m
-# agrega OLLAMA_API_KEY=<tu llave> a AgentJustino/.env (ollama.com → Settings → API keys)
-
 cd AgentJustino
+cp .env.example .env   # llena VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY y OLLAMA_API_KEY
 npm install
-# crea AgentJustino/.env con tus llaves de Supabase (ver CURRENT.md)
-npm run smoke   # revisa que Ollama responda
-npm run dev
+npm run smoke          # revisa que los modelos respondan
+npm run dev            # http://localhost:5173/
 ```
-Abre http://localhost:5173/. La guía completa de configuración, la base de datos y el despliegue está en **[CURRENT.md](CURRENT.md)**.
+`http://localhost:5173/api/health` (y `/api/health` en producción) muestra si falta alguna configuración. La guía completa de configuración, la base de datos y el despliegue está en **[CURRENT.md](CURRENT.md)**.
 
 ## 🌍 Escalabilidad
 Aunque hoy el enfoque es **México ↔ USA**, el proyecto es **escalable a decenas de países** para los que SENASICA emite certificados de importación y exportación de mascotas vía aérea.
@@ -105,25 +102,22 @@ Justino answers in Mexican Spanish, briefly and clearly, using **only** the info
 ## ⚙️ How it works
 Justino uses **RAG (Retrieval-Augmented Generation)**:
 1. SENASICA PDFs are split into chunks and stored in **Supabase** (pgvector) along with their embeddings.
-2. Your question is turned into an embedding with **Ollama** (`all-MiniLM-L6-v2`).
+2. Your question is turned into an embedding with `all-MiniLM-L6-v2`, running inside the app's own server function (Transformers.js).
 3. Supabase returns the most similar chunks.
 4. An open language model on **Ollama Cloud** (`glm-5.3-flash`, pay per use: needs credits) writes the answer using only those chunks. If the model is unavailable, Justino answers with text from the documents instead.
 
-**Stack:** React 19 · TypeScript · Vite · Material UI · Ollama · Supabase (pgvector) · Vercel.
+**Stack:** React 19 · TypeScript · Vite · Material UI · Ollama · Transformers.js · Supabase (pgvector) · Vercel.
 
 ## 🚀 Run it locally
+You need **Node 22.18 or newer** (24 recommended: `nvm install && nvm use` reads `.nvmrc`). No Ollama install is needed: embeddings run inside the app and answers come from Ollama Cloud.
 ```bash
-# install Ollama (https://ollama.com) and pull the models
-ollama pull all-minilm:22m
-# add OLLAMA_API_KEY=<your key> to AgentJustino/.env (ollama.com → Settings → API keys)
-
 cd AgentJustino
+cp .env.example .env   # fill in VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY and OLLAMA_API_KEY
 npm install
-# create AgentJustino/.env with your Supabase keys (see CURRENT.md)
-npm run smoke   # check that Ollama answers
-npm run dev
+npm run smoke          # check that the models answer
+npm run dev            # http://localhost:5173/
 ```
-Open http://localhost:5173/. The full setup, database and deployment guide is in **[CURRENT.md](CURRENT.md)**.
+`http://localhost:5173/api/health` (and `/api/health` in production) shows whether any setting is missing. The full setup, database and deployment guide is in **[CURRENT.md](CURRENT.md)**.
 
 ## 🌍 Scalability
 While the current focus is **Mexico ↔ USA**, the project can **scale to dozens of countries** for which SENASICA issues import and export certificates for pets traveling by air.

@@ -17,8 +17,10 @@ function PDFUploader() {
 
     setLoading(true);
     try {
+      const adminToken = window.prompt("Token de administrador (DOCS_ADMIN_TOKEN)")?.trim();
+      if (!adminToken) return;
       const text = await readPDF(file);
-      const { inserted, duplicates, boilerplate } = await uploadDocs([text], file.name);
+      const { inserted, duplicates, boilerplate } = await uploadDocs([text], adminToken, file.name);
       alert(
         `PDF procesado ✅\n` +
           `• Fragmentos nuevos guardados: ${inserted}\n` +

@@ -1,7 +1,17 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "rewrites": [{ "source": "/ollama/:path*", "destination": "/api/ollama?path=:path*" }],
+  "installCommand": "ONNXRUNTIME_NODE_INSTALL=skip npm ci",
+  "rewrites": [
+    {
+      "source": "/ollama/:path*",
+      "destination": "/api/ollama?path=:path*"
+    }
+  ],
   "functions": {
-    "api/ollama.ts": { "maxDuration": 90 }
+    "api/ollama.ts": {
+      "maxDuration": 90,
+      "includeFiles": "node_modules/onnxruntime-node/bin/napi-v6/linux/x64/libonnxruntime.so.1",
+      "excludeFiles": "node_modules/onnxruntime-node/bin/napi-v6/{darwin,win32,linux/arm64,linux/x64/libonnxruntime_providers_{cuda,tensorrt}.so}{,/**}"
+    }
   }
 }

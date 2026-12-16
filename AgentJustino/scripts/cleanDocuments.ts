@@ -14,8 +14,8 @@
 // Backups go to backups/ (git-ignored): id, content, embedding and created_at of every row.
 import fs from "node:fs";
 import path from "node:path";
-import { createClient } from "@supabase/supabase-js";
 import { ensureSupabaseConfigured } from "../lib/supabase.ts";
+import { createAdminClient } from "../lib/supabaseAdmin.ts";
 import { generateEmbedding } from "../lib/embeddings.ts";
 import { splitTextIntoChunks, usefulText } from "../lib/chunking.ts";
 
@@ -30,13 +30,15 @@ const apply = args.includes("--yes");
 const restoreIndex = args.indexOf("--restore");
 
 /**
- * The live database does not let the anon key delete rows (row-level security), so deletes need
+ * The anon key can only read (supabase/schema.sql step 5), so inserts and deletes need
  * SUPABASE_SERVICE_ROLE_KEY. Without it, --yes stops and points to the SQL alternative.
  */
 function adminClient() {
-  const url = (process.env.VITE_SUPABASE_URL ?? "").trim();
-  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim();
-  return url && serviceKey ? createClient(url, serviceKey, { auth: { persistSession: false } }) : null;
+  try {
+    return createAdminClient();
+  } catch {
+    return null;
+  }
 }
 
 /** Same plan as SQL, for the Supabase SQL editor. Aborts unless exactly the planned rows are deleted. */
@@ -98,7 +100,8 @@ function backup(rows: Row[]): string {
 }
 
 async function restore(file: string) {
-  const supabase = ensureSupabaseConfigured();
+  const supabase = adminClient();
+  if (!supabase) throw new Error("--restore necesita SUPABASE_SERVICE_ROLE_KEY en .env: la llave anon solo puede leer.");
   const rows = JSON.parse(fs.readFileSync(file, "utf8")) as Row[];
   const existing = new Set((await fetchAll()).map((row) => row.id));
   const missing = rows.filter((row) => !existing.has(row.id));
@@ -113,7 +116,6 @@ async function restore(file: string) {
 async function main() {
   if (restoreIndex >= 0) return restore(args[restoreIndex + 1]);
 
-  const supabase = ensureSupabaseConfigured();
   const rows = await fetchAll();
   const backupFile = backup(rows);
   console.log(`Respaldo: ${rows.length} filas → ${path.relative(process.cwd(), backupFile)}\n`);
@@ -184,7 +186,7 @@ async function main() {
   const admin = adminClient();
   if (!admin) {
     console.error(
-      "\nNo se aplicó nada: la base no permite borrar con la llave anon (RLS)." +
+      "\nNo se aplicó nada: la llave anon solo puede leer (RLS)." +
         "\nOpción A: agrega SUPABASE_SERVICE_ROLE_KEY a .env y vuelve a correr con --yes." +
         `\nOpción B: pega ${path.relative(process.cwd(), sqlFile)} en Supabase → SQL Editor → Run.`,
     );
@@ -195,7 +197,7 @@ async function main() {
   console.log("\nAplicando…");
   for (const content of newChunks) {
     const embedding = await generateEmbedding(content);
-    const { error } = await supabase.from("documents").insert({ content, embedding });
+    const { error } = await admin.from("documents").insert({ content, embedding });
     if (error) throw error;
   }
   let deleted = 0;

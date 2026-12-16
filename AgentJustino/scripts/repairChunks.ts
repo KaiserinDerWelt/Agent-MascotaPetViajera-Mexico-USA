@@ -1,7 +1,8 @@
 // WARNING: deletes EVERY row in public.documents before re-inserting the re-chunked text.
 // If embedding fails halfway, data is lost. To only refresh vectors, use scripts/reembed.ts.
+// Needs SUPABASE_SERVICE_ROLE_KEY in .env: the anon key cannot insert or delete (by design).
 import fs from "node:fs";
-import { createClient } from "@supabase/supabase-js";
+import { createAdminClient } from "../lib/supabaseAdmin.ts";
 import { generateEmbedding } from "../lib/embeddings.ts";
 import { splitDocumentsIntoChunks } from "../lib/chunking.ts";
 
@@ -20,7 +21,7 @@ function readEnv(filePath = ".env") {
 
 async function main() {
   const env = readEnv();
-  const supabase = createClient(env.VITE_SUPABASE_URL!, env.VITE_SUPABASE_ANON_KEY!);
+  const supabase = createAdminClient(env);
   // Lets lib/ollama.ts pick up OLLAMA_BASE_URL / VITE_OLLAMA_EMBED_MODEL from .env.
   for (const [key, value] of Object.entries(env)) process.env[key] ??= value;
 

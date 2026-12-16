@@ -1,10 +1,10 @@
 // Smoke test before a demo: one embedding call and one chat call per answer model.
 // Run: npm run smoke
 //   chat  → Ollama Cloud (OLLAMA_API_KEY from .env), or OLLAMA_CHAT_BASE_URL
-//   embed → OLLAMA_BASE_URL, default http://localhost:11434
+//   embed → in-process all-MiniLM-L6-v2, or OLLAMA_BASE_URL with EMBED_BACKEND=ollama
 // Pass --chat-only to skip the embedding call.
-import { OllamaError, ollamaChat, resolveChatBaseUrl, resolveEmbedModel, resolveOllamaBaseUrl } from "../lib/ollama.ts";
-import { generateEmbedding } from "../lib/embeddings.ts";
+import { OllamaError, ollamaChat, resolveChatBaseUrl } from "../lib/ollama.ts";
+import { describeEmbedder, generateEmbedding } from "../lib/embeddings.ts";
 import { getAnswerModels } from "../lib/chat.ts";
 import { buildChatMessages } from "../lib/prompt.ts";
 
@@ -21,11 +21,11 @@ async function timed<T>(label: string, fn: () => Promise<T>): Promise<T> {
 }
 
 async function main() {
-  console.log(`Chat: ${resolveChatBaseUrl()} · Embeddings: ${resolveOllamaBaseUrl()}\n`);
+  console.log(`Chat: ${resolveChatBaseUrl()} · Embeddings: ${describeEmbedder()}\n`);
 
   if (!process.argv.includes("--chat-only")) {
     try {
-      const vector = await timed(`embed (${resolveEmbedModel()})`, () => generateEmbedding(QUESTION));
+      const vector = await timed("embed", () => generateEmbedding(QUESTION));
       console.log(`  ${vector.length} dimensiones ✅\n`);
     } catch (error) {
       process.exitCode = 1;

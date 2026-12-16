@@ -13,17 +13,17 @@ Current state of the project as of **November 5, 2026**. For the project's purpo
 Justino is a **single-page React app that runs the RAG pipeline in the browser**. Models run on **[Ollama](https://ollama.com)**:
 
 - **Answers** come from **Ollama Cloud** (`https://ollama.com/api/chat`, model `glm-5.3-flash`). This needs `OLLAMA_API_KEY` **and prepaid usage credits**: Ollama Cloud is not free (see [§3.3](#33-ollama-cloud-credits-required-for-model-answers)).
-- **Embeddings** come from a **self-hosted Ollama** (`all-minilm:22m`), because Ollama Cloud has no embedding models.
+- **Embeddings** are computed **inside the server-side proxy** with [Transformers.js](https://huggingface.co/docs/transformers.js) running `all-MiniLM-L6-v2` (the same model as Ollama's `all-minilm:22m`), because Ollama Cloud has no embedding models. No Ollama host or laptop is needed. Set `EMBED_BACKEND=ollama` to use a self-hosted Ollama instead.
 
-The browser always calls the same-origin path `/ollama/*` and never sees the API key. The server-side proxy [`lib/ollamaProxy.ts`](AgentJustino/lib/ollamaProxy.ts) sends `api/chat` to Ollama Cloud with `Authorization: Bearer $OLLAMA_API_KEY`, and `api/embed` to the self-hosted Ollama:
+The browser always calls the same-origin path `/ollama/*` and never sees the API key. The server-side proxy [`lib/ollamaProxy.ts`](AgentJustino/lib/ollamaProxy.ts) sends `api/chat` to Ollama Cloud with `Authorization: Bearer $OLLAMA_API_KEY`, and answers `api/embed` itself with [`lib/localEmbed.ts`](AgentJustino/lib/localEmbed.ts):
 
-- **Development:** the Vite dev server runs that proxy (`vite.config.ts`). Embeddings go to `http://localhost:11434`.
-- **Production:** `vercel.json` sends `/ollama/*` to the Vercel function [`api/ollama.ts`](AgentJustino/api/ollama.ts). Embeddings go to `OLLAMA_EMBED_UPSTREAM_URL` (see [§8](#8-development-and-deployment)).
+- **Development:** the Vite dev server runs that proxy (`vite.config.ts`).
+- **Production:** `vercel.json` sends `/ollama/*` to the Vercel function [`api/ollama.ts`](AgentJustino/api/ollama.ts) (see [§8](#8-development-and-deployment)).
 
 ```
 Browser (React + MUI)
   │
-  ├─ 1. Question ──► /ollama/api/embed   self-hosted Ollama, all-minilm:22m  → 384-dim vector
+  ├─ 1. Question ──► /ollama/api/embed   in-process all-MiniLM-L6-v2       → 384-dim vector
   │
   ├─ 2. Vector ────► Supabase  rpc("match_documents", match_count: 3)
   │                  pgvector cosine search over public.documents
@@ -44,7 +44,7 @@ Browser (React + MUI)
 | Vector store | Supabase (Postgres + pgvector), `@supabase/supabase-js` 2 |
 | PDF parsing | `pdfjs-dist` 6 (in the browser) |
 | Hosting | Vercel (static Vite build + one proxy function, `api/ollama.ts`) |
-| Model hosts | Ollama Cloud for answers; self-hosted Ollama for embeddings (see [§8](#8-development-and-deployment)) |
+| Model hosts | Ollama Cloud for answers; embeddings in the Vercel function with Transformers.js (see [§8](#8-development-and-deployment)) |
 
 Justino used Hugging Face Inference Providers until November 2026. It moved to Ollama because Hugging Face no longer includes free credits. The migration plan and its reasoning are in [`docs/ollama-migration-plan.md`](docs/ollama-migration-plan.md).
 
@@ -60,8 +60,10 @@ Justino used Hugging Face Inference Providers until November 2026. It moved to O
 ├── MascotaPet.JPG
 └── AgentJustino/             The app
     ├── index.html
-    ├── vite.config.ts        Includes the dev proxy /ollama → localhost:11434
-    ├── vercel.json           Production rewrite /ollama/* → api/ollama.ts
+    ├── vite.config.ts        Includes the dev proxy /ollama (same code as production)
+    ├── vercel.json           Production rewrite /ollama/* → api/ollama.ts, install command, function size
+    ├── .env.example          Every environment variable, with comments (copy to .env)
+    ├── .nvmrc                Node version (24; scripts need 22.18 or newer)
     ├── env.d.ts              Typed VITE_* environment variables
     ├── src/
     │   ├── main.tsx          React root + MUI theme
@@ -77,15 +79,21 @@ Justino used Hugging Face Inference Providers until November 2026. It moved to O
     │   ├── scope.test.ts     Scope guard and prompt tests (npm test)
     │   ├── embeddings.ts     generateEmbedding()
     │   ├── ollama.ts         Ollama client: ollamaEmbed(), ollamaChat(), OllamaError
-    │   ├── ollamaProxy.ts    Production proxy logic (path/model allowlist, limits)
+    │   ├── ollamaProxy.ts    Production proxy logic (path/model allowlist, limits, per-IP rate limit)
+    │   ├── proxyConfig.ts    Env helpers shared by the proxy and the health check (no model code)
+    │   ├── health.ts         GET /api/health logic (configuration report, no secret values)
+    │   ├── localEmbed.ts     In-process all-MiniLM-L6-v2 (Transformers.js), server and scripts only
     │   ├── ollama.test.ts    Client, proxy and model-selection tests (npm test)
-    │   ├── supabase.ts       Supabase client + ensureSupabaseConfigured()
+    │   ├── supabase.ts       Read-only Supabase client (anon key) + ensureSupabaseConfigured()
+    │   ├── supabaseAdmin.ts  Service-role client for the server and scripts (never import from src/)
+    │   ├── documentsApi.ts   POST /api/documents logic: admin token, validation, insert
+    │   ├── documentsApi.test.ts  Upload endpoint tests (npm test)
     │   ├── chunking.ts       Text cleanup and chunking
     │   ├── pdf.ts            readPDF() with pdfjs
-    │   └── uploadDocs.ts     Chunk → embed → insert into Supabase
-    ├── api/                  ollama.ts = production proxy; uploadPDF.ts = unused leftover (see §8)
-    ├── scripts/              One-off maintenance scripts (see §6)
-    └── supabase/schema.sql   Database schema
+    │   └── uploadDocs.ts     Chunk → embed → POST /api/documents
+    ├── api/                  ollama.ts = model proxy; documents.ts = document uploads; health.ts = config check
+    ├── scripts/              Maintenance scripts (see §6), started by scripts/run.mjs
+    └── supabase/             schema.sql (new projects) + migrations/ (existing projects)
 ```
 
 ---
@@ -172,7 +180,7 @@ If the prompt or the replies change later, regenerate the dataset.
 
 ### 3.3 Ollama Cloud credits (required for model answers)
 
-**Ollama Cloud is not free.** Model answers only work if the Ollama account that owns `OLLAMA_API_KEY` has usage credits. Without them, every chat request returns **HTTP 402**, and Justino falls back to answers built from the document text. Embeddings aren't affected: they run on the self-hosted Ollama, which is free.
+**Ollama Cloud is not free.** Model answers only work if the Ollama account that owns `OLLAMA_API_KEY` has usage credits. Without them, every chat request returns **HTTP 402**, and Justino falls back to answers built from the document text. Embeddings aren't affected: they run in the app's own server function, which is free.
 
 #### Current state (checked 2026-11-11)
 
@@ -229,14 +237,14 @@ No code change or redeploy is needed: the next question uses the credits.
 
 #### Free alternative
 
-Run the answer model on your own Ollama instead. For example, set `OLLAMA_CHAT_UPSTREAM_URL` to the same self-hosted Ollama used for embeddings, and `VITE_OLLAMA_CHAT_MODEL=gemma3:4b`. It costs nothing, but it only works while that machine is on, and answers are slower: about 20 seconds per answer on an Apple Silicon laptop once the model is loaded. See [§8](#8-development-and-deployment).
+Run the answer model on your own Ollama instead. For example, set `OLLAMA_CHAT_UPSTREAM_URL` to a self-hosted Ollama, and `VITE_OLLAMA_CHAT_MODEL=gemma3:4b`. It costs nothing, but it only works while that machine is on, and answers are slower: about 20 seconds per answer on an Apple Silicon laptop once the model is loaded. See [§8](#8-development-and-deployment).
 
 ### What the user sees when something fails
 
 | Message in the chat | Cause |
 |---|---|
-| "…Mi cerebro de perrito está tomando una siesta…" | The self-hosted Ollama is unreachable or timed out on the embedding call: Ollama isn't running, the tunnel or host is down, or `OLLAMA_EMBED_UPSTREAM_URL` isn't set in Vercel. |
-| "…Algo de mi configuración no está listo…" | The embedding model isn't installed on the Ollama host. Run `ollama pull all-minilm:22m`. |
+| "…Mi cerebro de perrito está tomando una siesta…" | The embedding call failed or timed out. With the default in-process embedder, the function couldn't download or load the model (check the Vercel function logs for "Local embedding model unavailable"). With `EMBED_BACKEND=ollama`: Ollama isn't running, the tunnel or host is down, or `OLLAMA_EMBED_UPSTREAM_URL` isn't set in Vercel. |
+| "…Algo de mi configuración no está listo…" | Only with `EMBED_BACKEND=ollama`: the embedding model isn't installed on the Ollama host. Run `ollama pull all-minilm:22m`. |
 | "…no logré conectarme a la base de información de SENASICA…" | Supabase unreachable (paused project, wrong URL) or `match_documents` returned an error. |
 | "Todavía no tengo información de SENASICA cargada…" | The search worked, but the `documents` table is empty. |
 | Reply labeled "Respuesta basada en evidencia (modelo no disponible)" | Retrieval worked, but no answer model responded. The reason is logged in the browser console. |
@@ -251,9 +259,12 @@ The browser console shows the underlying error and its category (`model_unreacha
 
 1. `readPDF()` extracts the text from every page with pdfjs.
 2. `splitDocumentsIntoChunks()` cleans the text and splits it on sentence boundaries into chunks of up to **600 characters**. Chunks under **120 characters** are discarded, and duplicates are removed.
-3. Each chunk is embedded with `all-minilm:22m` (**one Ollama call per chunk**) and inserted into `public.documents`.
+3. Each chunk is embedded with `all-minilm:22m` (**one Ollama call per chunk**) in the browser.
+4. The chunks are sent in batches of 25 to `POST /api/documents` ([`api/documents.ts`](AgentJustino/api/documents.ts), logic in [`lib/documentsApi.ts`](AgentJustino/lib/documentsApi.ts)) with `Authorization: Bearer <DOCS_ADMIN_TOKEN>`. The function checks the token, validates each chunk (non-empty text up to 4,000 characters, exactly 384 finite numbers, at most 50 chunks per request) and inserts with `SUPABASE_SERVICE_ROLE_KEY`. Without `DOCS_ADMIN_TOKEN` and `SUPABASE_SERVICE_ROLE_KEY` on the server it answers 503, so uploads are off by default.
 
-**The upload button is currently hidden.** `<PDFUploader />` is commented out in [`src/App.tsx`](AgentJustino/src/App.tsx). To load PDFs, uncomment it, run the app locally, upload, and comment it out again before deploying, since anyone using the deployed site could otherwise add documents.
+The browser cannot write to Supabase directly: the anon key only has read access (§5).
+
+**The upload button is currently hidden.** `<PDFUploader />` is commented out in [`src/App.tsx`](AgentJustino/src/App.tsx). When shown, it asks for the admin token before uploading. Since uploads now need the token, the button can stay visible in the deployed app if wanted.
 
 ---
 
@@ -267,9 +278,11 @@ Run [`AgentJustino/supabase/schema.sql`](AgentJustino/supabase/schema.sql) once 
 | `public.documents` | `id uuid`, `content text`, `embedding vector(384)`, `created_at` |
 | `documents_embedding_idx` | HNSW index, cosine distance |
 | `public.match_documents(query_embedding vector(384), match_count int)` | Returns `id, content, similarity`, ordered by cosine distance |
-| RLS policies | `anon` and `authenticated` can **select, insert and delete** |
+| RLS policies and grants | `anon` and `authenticated` can **only select**. Insert, update, delete and truncate are revoked. Writes use the service role key, which bypasses RLS. |
 
 The vector size **must be 384** to match `all-MiniLM-L6-v2`. The vectors already stored were made with Hugging Face's copy of that model, and they are **identical** to Ollama's `all-minilm:22m` (cosine similarity 1.0000 on a 20-row sample, checked with `npm run check-embeddings`), so no re-embedding was needed. Don't use `all-minilm:33m` (L12): it's also 384-dim, but it produces different vectors. If you change the embedding model, change the column and the function signature, and re-embed every document.
+
+**Existing projects:** a project set up with an older `schema.sql` still lets the anon key insert and delete. Run [`supabase/migrations/20261216_lock_down_document_writes.sql`](AgentJustino/supabase/migrations/20261216_lock_down_document_writes.sql) once in the SQL Editor. It ends with two queries to confirm that only `documents_select_anon` is left and that anon has only `SELECT`.
 
 **Free-tier note:** Supabase pauses free projects after about a week of inactivity, and the app can't reach a paused project. Restore it from the dashboard and use it regularly before demos.
 
@@ -277,7 +290,7 @@ The vector size **must be 384** to match `all-MiniLM-L6-v2`. The vectors already
 
 ## 6. Maintenance scripts
 
-These live in [`AgentJustino/scripts/`](AgentJustino/scripts/). Run them from `AgentJustino/`. Node 24 runs TypeScript directly, and the npm scripts load `.env`. Scripts call Ollama directly, not through `/ollama`. Chat goes to Ollama Cloud with `OLLAMA_API_KEY` from `.env`. Embeddings go to `OLLAMA_BASE_URL` (default `http://localhost:11434`).
+These live in [`AgentJustino/scripts/`](AgentJustino/scripts/). Run them from `AgentJustino/`. The npm scripts start them through [`scripts/run.mjs`](AgentJustino/scripts/run.mjs), which checks the Node version (22.18 or newer runs TypeScript directly; 24 recommended, see `.nvmrc`), loads `.env` (and warns if it is missing), and prints how a script ended if it fails or crashes, so a script never returns to the prompt silently. Set `DEBUG=1` to also print stack traces. Scripts call the models directly, not through `/ollama`. Chat goes to Ollama Cloud with `OLLAMA_API_KEY` from `.env`. Embeddings use the same in-process `all-MiniLM-L6-v2` as production (first run downloads ~90 MB), or `OLLAMA_BASE_URL` (default `http://localhost:11434`) with `EMBED_BACKEND=ollama`.
 
 | Command | What it does |
 |---|---|
@@ -285,9 +298,9 @@ These live in [`AgentJustino/scripts/`](AgentJustino/scripts/). Run them from `A
 | `npm run ollama-balance` | Shows the Ollama Cloud credit balance for `OLLAMA_API_KEY` (`GET https://ollama.com/api/balance`). See [§3.3](#33-ollama-cloud-credits-required-for-model-answers). |
 | `npm run check-embeddings` | Read-only. Re-embeds 20 stored rows and compares them with the stored vectors. Use it after changing the embedding model or Ollama version. |
 | `npm run reembed -- --yes` | Re-embeds every row **in place** (update, never delete). Needs `SUPABASE_SERVICE_ROLE_KEY` in `.env`, because the anon key has no UPDATE policy. Export the `documents` table first. |
-| `npm run seed-docs` | Inserts one test document. |
-| `node --env-file=.env scripts/repairChunks.ts` | Re-chunks every row, **deletes all rows**, then re-embeds and re-inserts. If it fails halfway, data is lost. Prefer `reembed`. |
-| `scripts/uploadDocs.ts`, `scripts/uploadPDF.ts` | Early versions of the ingestion code. `uploadDocs.ts` now re-exports `lib/uploadDocs.ts`. `uploadPDF.ts` uses a dummy file. |
+| `npm run seed-docs` | Inserts one test document. Needs `SUPABASE_SERVICE_ROLE_KEY`. |
+| `node scripts/run.mjs repairChunks` | Re-chunks every row, **deletes all rows**, then re-embeds and re-inserts. If it fails halfway, data is lost. Prefer `reembed`. Needs `SUPABASE_SERVICE_ROLE_KEY`. |
+| `scripts/uploadDocs.ts` | Re-exports `lib/uploadDocs.ts` (browser upload through `/api/documents`). |
 
 ---
 
@@ -306,21 +319,29 @@ Create `AgentJustino/.env`. It's ignored by git, so never commit it.
 | `VITE_OLLAMA_FALLBACK_MODELS` | No | Comma-separated fallback models. Default `gpt-oss:20b`. |
 | `VITE_LLM_MAX_MODEL_CALLS` | No | Most chat calls per question (default `2`) |
 | `VITE_LLM_TIMEOUT_MS` | No | Timeout per chat call (default `60000`) |
-| `OLLAMA_BASE_URL` | No | Scripts and the dev proxy only: self-hosted Ollama for embeddings. Default `http://localhost:11434`. |
+| `OLLAMA_RATE_LIMIT_PER_MINUTE` | No | Server-side: requests per minute per visitor IP to `/ollama/*` (default `30`, about 10 questions; `0` turns it off). Protects the Ollama Cloud credits. Not applied in `npm run dev`. |
+| `EMBED_BACKEND` | No | `local` (default): embeddings run in-process with Transformers.js. `ollama`: use a self-hosted Ollama (`OLLAMA_BASE_URL` in dev and scripts, `OLLAMA_EMBED_UPSTREAM_URL` on Vercel). |
+| `EMBED_DTYPE` | No | Precision of the in-process model: `fp32` (default, ~90 MB), `fp16` or `q8` (~23 MB, faster cold start, slightly different vectors). Re-embed after changing it. |
+| `OLLAMA_BASE_URL` | No | Only with `EMBED_BACKEND=ollama`: self-hosted Ollama for embeddings in scripts and the dev proxy. Default `http://localhost:11434`. |
 | `OLLAMA_CHAT_BASE_URL` | No | Scripts only: send chat somewhere other than Ollama Cloud, for example `http://localhost:11434`. |
-| `SUPABASE_SERVICE_ROLE_KEY` | No | `npm run reembed` only. **Never** prefix it with `VITE_`, or it ends up in the browser bundle. |
+| `SUPABASE_SERVICE_ROLE_KEY` | No | Any write: `npm run reembed`, `npm run seed-docs`, `repairChunks.ts`, and `/api/documents` in `npm run dev`. **Never** prefix it with `VITE_`, or it ends up in the browser bundle. |
+| `DOCS_ADMIN_TOKEN` | No | Shared secret for `POST /api/documents` (the PDF uploader asks for it). Use a long random value, for example `openssl rand -hex 32`. Unset means uploads are disabled. **Never** prefix it with `VITE_`. |
 
 **Vercel only** (server-side, read by `api/ollama.ts`; not `VITE_*`, so never in the bundle):
 
 | Variable | Required | Purpose |
 |---|---|---|
 | `OLLAMA_API_KEY` | Yes | Ollama Cloud API key for the answer model |
-| `OLLAMA_EMBED_UPSTREAM_URL` | Yes | Self-hosted Ollama for embeddings, for example the Cloudflare Tunnel URL of the machine running Ollama. `OLLAMA_UPSTREAM_URL` is also accepted. |
-| `OLLAMA_UPSTREAM_TOKEN` | Recommended | Sent as `Authorization: Bearer …` to the reverse proxy in front of the self-hosted Ollama |
+| `EMBED_BACKEND` | No | Leave unset for in-process embeddings. Set to `ollama` to use `OLLAMA_EMBED_UPSTREAM_URL`. |
+| `OLLAMA_EMBED_UPSTREAM_URL` | No | Only with `EMBED_BACKEND=ollama`: self-hosted Ollama for embeddings, for example the Cloudflare Tunnel URL of the machine running Ollama. `OLLAMA_UPSTREAM_URL` is also accepted. |
+| `OLLAMA_UPSTREAM_TOKEN` | With a self-hosted upstream | Sent as `Authorization: Bearer …` to the reverse proxy in front of the self-hosted Ollama |
 | `OLLAMA_CHAT_UPSTREAM_URL` | No | Send chat somewhere other than `https://ollama.com`, for example a self-hosted Ollama serving the LoRA model |
 | `OLLAMA_ALLOWED_MODELS` | No | Comma-separated model allowlist. Defaults to the embed, chat and fallback models above. |
+| `OLLAMA_RATE_LIMIT_PER_MINUTE` | No | Requests per minute per visitor IP (default `30`; `0` = off). Counted per warm function instance, so it is a brake, not an exact quota. |
+| `SUPABASE_SERVICE_ROLE_KEY` | Only for uploads | Read by `api/documents.ts` to insert documents |
+| `DOCS_ADMIN_TOKEN` | Only for uploads | Token the uploader must send to `api/documents.ts`. Without it (and the service role key), uploads answer 503. |
 
-None of the `VITE_*` values are secrets. The only secrets are `OLLAMA_API_KEY`, `OLLAMA_UPSTREAM_TOKEN` and `SUPABASE_SERVICE_ROLE_KEY`, and none of them reaches the browser. The old `VITE_HF_*` variables are no longer read. Remove them from `.env` and from Vercel.
+None of the `VITE_*` values are secrets. The only secrets are `OLLAMA_API_KEY`, `OLLAMA_UPSTREAM_TOKEN`, `SUPABASE_SERVICE_ROLE_KEY` and `DOCS_ADMIN_TOKEN`, and none of them reaches the browser. The old `VITE_HF_*` variables are no longer read. Remove them from `.env` and from Vercel.
 
 Vite reads `.env` only when it starts. **Restart `npm run dev` after changing it.**
 
@@ -330,33 +351,57 @@ Vite reads `.env` only when it starts. **Restart `npm run dev` after changing it
 
 ### Local
 ```bash
-# Once: install Ollama (https://ollama.com) and pull the models
-ollama pull all-minilm:22m   # embeddings, ~46 MB (answers come from Ollama Cloud)
-# add OLLAMA_API_KEY=<your key> to AgentJustino/.env
+# Node 22.18+ (24 recommended): nvm install && nvm use   (reads .nvmrc)
+# No Ollama install needed: embeddings run in-process (first use downloads ~90 MB),
+# answers come from Ollama Cloud with OLLAMA_API_KEY.
 
 cd AgentJustino
-npm install
-npm run smoke     # check Ollama: local embedding + cloud chat
-npm run dev       # http://localhost:5173 (/ollama: chat → Ollama Cloud, embed → localhost:11434)
+cp .env.example .env   # then fill in the Supabase values and OLLAMA_API_KEY
+npm install            # on Linux: ONNXRUNTIME_NODE_INSTALL=skip npm install (skips 270 MB of CUDA files)
+npm run smoke     # check one embedding + one cloud chat call
+npm run dev       # http://localhost:5173 (/ollama: chat → Ollama Cloud, embed → in-process model)
 npm run build     # production build into dist/
 npm run preview   # serve the production build (no /ollama proxy, so no model answers)
-npm test          # scope guard, prompt, Ollama client and proxy tests (no network)
+npm test          # unit tests (no network)
+npm run lint      # ESLint
+npm run typecheck # TypeScript, all three tsconfigs
+curl localhost:5173/api/health   # configuration report (see below)
 ```
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs lint, typecheck, tests and build on every pull request and on `main`.
 
 ### Vercel
 - Production URL: **https://agent-mascota-pet-viajera-mexico-us.vercel.app/**
 - Project settings: Framework **Vite**, Root Directory **`AgentJustino`**, Build Command `npm run build`, Output Directory `dist`.
 - Add the `VITE_*` variables and the Vercel-only `OLLAMA_*` variables under **Settings → Environment Variables**, then **redeploy**. `VITE_*` values are built into the bundle, so changing them has no effect until the next deploy.
 - `vercel.json` rewrites `/ollama/*` to `api/ollama.ts` and allows it to run for up to 90 seconds.
+- After each deploy, open **`/api/health`**. It answers `200` with `"ok": true` when Supabase is reachable and has documents, `OLLAMA_API_KEY` is set and the embedding backend is configured, and `503` with the failing check otherwise. It never shows setting values and never calls a chat model, so it costs nothing. It can't see the credit balance: use `npm run ollama-balance` for that.
 
-### Where Ollama runs in production
+#### Go-live checklist
 
-Answers come from Ollama Cloud, so production only needs `OLLAMA_API_KEY` for them. **Embeddings still need a self-hosted Ollama** that the Vercel function can reach. It only runs `all-minilm:22m` (23M parameters), so any small machine works. The code is the same for every option; only `OLLAMA_EMBED_UPSTREAM_URL` and the token change.
+1. Vercel → Settings → Environment Variables (Production): `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `OLLAMA_API_KEY`. Optional: `SUPABASE_SERVICE_ROLE_KEY` + `DOCS_ADMIN_TOKEN` (uploads), `OLLAMA_RATE_LIMIT_PER_MINUTE`. Remove the old tunnel variables (`OLLAMA_EMBED_UPSTREAM_URL`, `OLLAMA_UPSTREAM_URL`, `OLLAMA_UPSTREAM_TOKEN`) unless you set `EMBED_BACKEND=ollama`.
+2. Ollama Cloud: the account that owns the key has credits (`npm run ollama-balance`).
+3. Supabase: the write lockdown migration from §5 has been run once.
+4. Locally: `npm run check-embeddings` prints ✅. If not, export `documents` and run `npm run reembed -- --yes`.
+5. Redeploy, then check `/api/health` and ask one question on the site.
+
+### Where the models run in production
+
+Answers come from Ollama Cloud, so production only needs `OLLAMA_API_KEY` (and credits) for them.
+
+**Embeddings run inside the Vercel function** `api/ollama.ts`, with Transformers.js and ONNX Runtime on CPU. Nothing else has to be online, so the site works without a laptop or tunnel.
+
+- The model files (`Xenova/all-MiniLM-L6-v2`, ~90 MB in fp32) are downloaded from Hugging Face on the first embedding after a cold start, into `/tmp`, and pinned to one commit (`LOCAL_EMBED_REVISION` in [`lib/localEmbed.ts`](AgentJustino/lib/localEmbed.ts)). Warm requests take a few milliseconds.
+- `vercel.json` keeps the function under Vercel's 250 MB limit (about 70 MB) by excluding ONNX Runtime's macOS, Windows, Linux arm64 and GPU binaries. Its `installCommand` sets `ONNXRUNTIME_NODE_INSTALL=skip`, so the Vercel build does not download ONNX Runtime's ~270 MB CUDA files (npm 12 no longer reads that option from `.npmrc`). On a Linux machine, run `ONNXRUNTIME_NODE_INSTALL=skip npm install` for the same effect; macOS and Windows never download them.
+- The stored vectors must come from the same pipeline. After switching from Ollama, run `npm run reembed -- --yes` once (see [§6](#6-maintenance-scripts)).
+
+To use a self-hosted Ollama for embeddings instead, set `EMBED_BACKEND=ollama`, `OLLAMA_EMBED_UPSTREAM_URL` and `OLLAMA_UPSTREAM_TOKEN`:
 
 | Option | Cost | Notes |
 |---|---|---|
-| **Laptop + Cloudflare Tunnel or ngrok** (current choice) | Free | Works only while the laptop is on. Good for demos. |
-| CPU VPS | Low monthly cost | Always on. A small CPU is enough for embeddings. |
+| **In-process (default)** | Free | Always on, no extra host. |
+| Laptop + Cloudflare Tunnel or ngrok | Free | Works only while the laptop is on. |
+| CPU VPS | Low monthly cost | Always on. |
 | GPU VM | Per hour | Only needed to self-host the LoRA answer model. |
 
 To set up the laptop option, run Ollama locally and expose it through a tunnel with a reverse proxy (Caddy or nginx) that checks the bearer token. Then set `OLLAMA_EMBED_UPSTREAM_URL`, `OLLAMA_UPSTREAM_TOKEN` and `OLLAMA_API_KEY` in Vercel. **Never expose port 11434 directly.** Ollama has no authentication, and its API can pull and delete models.
@@ -365,7 +410,7 @@ The proxy only forwards `POST /api/embed` and `POST /api/chat` for allowlisted m
 
 ### About `api/`
 - `api/ollama.ts` is the production proxy described above. Its logic lives in `lib/ollamaProxy.ts` and is unit-tested.
-- `api/uploadPDF.ts` is a leftover from an earlier design. It imports `next`, `formidable` and `pdf-parse`, which are not in `package.json`. Treat it as not working.
+- `api/documents.ts` is the only app write path into `public.documents` (see §4). Its logic lives in `lib/documentsApi.ts` and is unit-tested. `npm run dev` serves it too, through `vite.config.ts`.
 
 ---
 
@@ -373,14 +418,15 @@ The proxy only forwards `POST /api/embed` and `POST /api/chat` for allowlisted m
 
 | Issue | Impact | Notes |
 |---|---|---|
-| **Self-hosted Ollama must be up for embeddings** | While it's down or the tunnel is closed, in-scope questions fail at the embedding step. Greetings and out-of-scope replies still work. | Run `npm run smoke` before demos. For an always-on site, move the embedding Ollama to a small VPS (see [§8](#8-development-and-deployment)). |
+| Embedding cold start | The first question after the function goes idle downloads the embedding model (~90 MB) before answering. | Adds a few seconds once per cold start. Set `EMBED_DTYPE=q8` for a ~23 MB download (then re-embed). Hugging Face must be reachable from Vercel. |
 | **Ollama Cloud has no credits** (HTTP 402 on every model) | Every in-scope answer falls back to document text. Greetings and out-of-scope replies still work. | Ollama Cloud is pay per token, with no free allowance on this account (checked 2026-11-11: $0.00 included, $0.00 purchased). Add credits, or self-host the answer model. See [§3.3](#33-ollama-cloud-credits-required-for-model-answers). |
 | Ollama Cloud concurrency | Pay as you go and Pro allow 3 concurrent requests. Extra requests queue, and are rejected when the queue is full. | Rejected answers fall back to document text. Max allows 10. |
 | **Supabase free-tier pausing** | No documents can be searched while the project is paused | The project was paused and has been restored. The documents survived. Use it regularly, and check it before demos. |
-| **Supabase anon key is public** | Anyone can copy the Supabase anon key from the deployed JavaScript | That's how `VITE_*` variables work. Together with the RLS policies, anyone can read, insert and delete documents. Acceptable for the hackathon demo. Before a public launch, move writes behind a serverless function. Model access is already behind `api/ollama.ts`. |
+| **Supabase anon key is public** | Anyone can copy the Supabase anon key from the deployed JavaScript and read the documents | That's how `VITE_*` variables work, and the documents are public SENASICA rules. Since 2026-12-16 the anon key can't insert, update or delete: writes go through `api/documents.ts` with `DOCS_ADMIN_TOKEN`, or scripts with the service role key. The live project needs the migration in §5 once. |
 | Scope guard is keyword-based | Unusual phrasings can be misclassified | Mitigated by the same rules in the system prompt. Add misclassified examples to `lib/scope.test.ts` and adjust the patterns. |
 | LoRA model untested | The fine-tuned model hasn't been trained yet. Custom models can't run on Ollama Cloud. | It needs a self-hosted Ollama for chat (`OLLAMA_CHAT_UPSTREAM_URL`). See §3.2. |
+| Intel Macs | ONNX Runtime ships no macOS x64 binary, so the in-process embedder may not load there. | Use Node on Apple Silicon or Linux, or `EMBED_BACKEND=ollama` with a local Ollama. Production (Vercel, Linux x64) is unaffected. |
 | PDF uploader hidden | Documents can't be loaded from the deployed app | See §4. |
 | Chunk `overlap` unused | Neighboring chunks don't overlap | `splitTextIntoChunks()` accepts `overlap` but ignores it. |
 | Source PDFs not in the repo | A deleted database can't be rebuilt from the repo alone | Keep the SENASICA PDFs somewhere safe. |
-| Limited automated checks | The RAG pipeline itself has no automated test | `npm test` covers the scope guard, the prompt, the Ollama client, model selection, error mapping and the proxy allowlist. `npm run smoke` and `npm run check-embeddings` need a live Ollama. There's no `npm run lint` yet. |
+| Limited automated checks | The RAG pipeline itself has no automated test | `npm test` covers the scope guard, the prompt, the Ollama client, model selection, error mapping and the proxy allowlist. `npm test` also covers the proxy rate limit, the health check and the script runner. `npm run smoke` and `npm run check-embeddings` need the real services. CI runs lint, typecheck, tests and build. |
