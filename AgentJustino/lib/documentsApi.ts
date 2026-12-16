@@ -5,7 +5,8 @@
 //
 // Request:  Authorization: Bearer <DOCS_ADMIN_TOKEN>
 //           { "chunks": [{ "content": "...", "embedding": [384 numbers] }, ...] }
-// Response: { "inserted": <n> } or { "error": "..." }
+// Response: { "inserted": <n>, "duplicates": <n> } or { "error": "..." }
+//           Chunks rejected by the documents_content_hash_key unique index count as duplicates.
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createAdminClient, type AdminEnv } from "./supabaseAdmin.ts";
 
@@ -13,7 +14,13 @@ export type DocumentsEnv = AdminEnv & { DOCS_ADMIN_TOKEN?: string };
 
 export type DocumentRow = { content: string; embedding: number[] };
 
-export type InsertRows = (rows: DocumentRow[], env: DocumentsEnv) => Promise<{ error: { message: string } | null }>;
+export type DbError = { message: string; code?: string };
+
+/** Inserts rows; the default uses the service role key. */
+export type InsertRows = (rows: DocumentRow[], env: DocumentsEnv) => Promise<{ error: DbError | null }>;
+
+/** Postgres unique_violation: raised by documents_content_hash_key (supabase/schema.sql step 6). */
+const UNIQUE_VIOLATION = "23505";
 
 // Same as EMBEDDING_DIMENSIONS in lib/ollama.ts and vector(384) in supabase/schema.sql.
 // Not imported from ollama.ts so this module stays free of browser globals (vite.config.ts imports it).
@@ -65,6 +72,27 @@ const insertWithServiceRole: InsertRows = async (rows, env) => {
   return { error };
 };
 
+/** One bulk insert; if a chunk already exists (unique violation), retry row by row and count it as a duplicate. */
+async function insertSkippingDuplicates(
+  rows: DocumentRow[],
+  env: DocumentsEnv,
+  insertRows: InsertRows,
+): Promise<{ inserted: number; duplicates: number } | { error: DbError }> {
+  const { error } = await insertRows(rows, env);
+  if (!error) return { inserted: rows.length, duplicates: 0 };
+  if (error.code !== UNIQUE_VIOLATION) return { error };
+
+  let inserted = 0;
+  let duplicates = 0;
+  for (const row of rows) {
+    const { error: rowError } = await insertRows([row], env);
+    if (!rowError) inserted++;
+    else if (rowError.code === UNIQUE_VIOLATION) duplicates++;
+    else return { error: rowError };
+  }
+  return { inserted, duplicates };
+}
+
 export async function handleDocumentsRequest(
   request: Request,
   env: DocumentsEnv,
@@ -93,11 +121,11 @@ export async function handleDocumentsRequest(
   const rows = parseChunks(payload);
   if (typeof rows === "string") return json(400, { error: rows });
 
-  const { error } = await insertRows(rows, env);
-  if (error) {
-    console.error("[api/documents] insert failed:", error.message);
+  const result = await insertSkippingDuplicates(rows, env, insertRows);
+  if ("error" in result) {
+    console.error("[api/documents] insert failed:", result.error.message);
     return json(500, { error: "No se pudieron guardar los documentos." });
   }
 
-  return json(200, { inserted: rows.length });
+  return json(200, result);
 }

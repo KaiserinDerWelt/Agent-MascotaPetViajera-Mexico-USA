@@ -28,7 +28,7 @@ test("valid chunks with the admin token are inserted", async () => {
   const { calls, insert } = recorder();
   const response = await handleDocumentsRequest(post({ chunks: [{ content: " texto ", embedding: vector }] }), env, insert);
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { inserted: 1 });
+  assert.deepEqual(await response.json(), { inserted: 1, duplicates: 0 });
   assert.deepEqual(calls, [[{ content: "texto", embedding: vector }]]);
 });
 
@@ -83,6 +83,20 @@ test("database errors return 500 without leaking details", async () => {
   } finally {
     console.error = original;
   }
+});
+
+test("chunks that already exist are counted as duplicates, the rest are inserted", async () => {
+  const stored = new Set(["ya existe"]);
+  const insert: InsertRows = async (rows) => {
+    if (rows.some((row) => stored.has(row.content))) return { error: { message: "duplicate key", code: "23505" } };
+    rows.forEach((row) => stored.add(row.content));
+    return { error: null };
+  };
+  const body = { chunks: ["nuevo 1", "ya existe", "nuevo 2"].map((content) => ({ content, embedding: vector })) };
+  const response = await handleDocumentsRequest(post(body), env, insert);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { inserted: 2, duplicates: 1 });
+  assert.ok(stored.has("nuevo 1") && stored.has("nuevo 2"));
 });
 
 test("isAuthorized needs an exact Bearer token", () => {

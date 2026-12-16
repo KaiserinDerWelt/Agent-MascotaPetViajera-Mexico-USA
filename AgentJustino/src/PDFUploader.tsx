@@ -20,8 +20,13 @@ function PDFUploader() {
       const adminToken = window.prompt("Token de administrador (DOCS_ADMIN_TOKEN)")?.trim();
       if (!adminToken) return;
       const text = await readPDF(file);
-      const count = await uploadDocs([text], adminToken);
-      alert(`PDF procesado y guardado ✅ (${count} fragmentos)`);
+      const { inserted, duplicates, boilerplate } = await uploadDocs([text], adminToken, file.name);
+      alert(
+        `PDF procesado ✅\n` +
+          `• Fragmentos nuevos guardados: ${inserted}\n` +
+          `• Ya existían (omitidos): ${duplicates}\n` +
+          `• Solo encabezados/pies de página (omitidos): ${boilerplate}`,
+      );
     } catch (err) {
       console.error(err);
       const message = err instanceof Error ? err.message : "Error al procesar el PDF";
