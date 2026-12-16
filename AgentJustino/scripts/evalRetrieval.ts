@@ -65,7 +65,8 @@ async function main() {
     console.log(`⚠️  ${missing.length} pregunta(s) sin respuesta en la base (se excluyen): ${missing.map((m) => m.id).join(", ")}`);
   }
 
-  const results = [];
+  type Result = { id: string; lang: string; set: string; rank: number; uniqueTop3: number; contextHit: boolean; topSimilarity: number };
+  const results: Result[] = [];
   for (const question of answerable) {
     const embedding = await generateEmbedding(question.q);
     const { data, error } = await supabase.rpc("match_documents", { query_embedding: embedding, match_count: RAW_K });

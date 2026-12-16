@@ -7,6 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.app.json && tsc -p tsconfig.node.json",
     "test": "node --test lib/*.test.ts scripts/*.test.mjs scripts/lib/*.test.ts",
     "smoke": "node scripts/run.mjs ollamaSmoke",
     "check-embeddings": "node scripts/run.mjs checkEmbeddings",
