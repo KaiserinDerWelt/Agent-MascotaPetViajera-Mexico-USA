@@ -10,6 +10,7 @@ export default function LanguageProvider({ children }: { children: ReactNode }) 
   useEffect(() => {
     document.documentElement.lang = lang;
     document.title = UI_STRINGS[lang].documentTitle;
+    document.querySelector('meta[name="description"]')?.setAttribute("content", UI_STRINGS[lang].metaDescription);
     try {
       window.localStorage.setItem(LANG_STORAGE_KEY, lang);
     } catch {

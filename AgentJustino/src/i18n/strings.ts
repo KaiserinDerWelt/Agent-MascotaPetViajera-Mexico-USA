@@ -13,14 +13,20 @@ export interface StarterPrompt {
 
 export interface UiStrings {
   documentTitle: string;
-  appTitle: string;
-  tagline: string;
-  logoAlt: string;
+  metaDescription: string;
+  headerBadge: string;
+  navLabel: string;
+  senasicaSite: string;
+  newChat: string;
   you: string;
   justino: string;
   thinking: string;
-  inputPlaceholder: string;
+  composerPlaceholder: string;
+  composerLabel: string;
   send: string;
+  disclaimer: string;
+  copy: string;
+  copied: string;
   genericError: string;
   outOfScope: string;
   sourceLabels: Record<AnswerSource, string | null>;
@@ -34,15 +40,21 @@ export interface UiStrings {
 
 export const UI_STRINGS: Record<Lang, UiStrings> = {
   es: {
-    documentTitle: "Agente Justino",
-    appTitle: "Agente Justino 🐶",
-    tagline: "Tu asistente virtual de transporte de perros en SENASICA",
-    logoAlt: "Logo de SENASICA",
+    documentTitle: "Justino · Viaja con tu perro entre México y EE. UU.",
+    metaDescription: "Justino te explica los requisitos de SENASICA para viajar con perros entre México y Estados Unidos.",
+    headerBadge: "con información de SENASICA",
+    navLabel: "Principal",
+    senasicaSite: "Sitio de SENASICA",
+    newChat: "Nueva conversación",
     you: "Tú",
     justino: "Justino",
-    thinking: "Justino está olfateando la respuesta… 🐾",
-    inputPlaceholder: "Escribe tu consulta...",
+    thinking: "Justino está olfateando la respuesta…",
+    composerPlaceholder: "Pregúntale a Justino…",
+    composerLabel: "Tu pregunta para Justino",
     send: "Enviar",
+    disclaimer: "Información orientativa. Confirma con SENASICA antes de viajar.",
+    copy: "Copiar",
+    copied: "Copiado",
     genericError: "Error al consultar a Justino.",
     outOfScope: "Fuera del alcance de Justino",
     sourceLabels: {
@@ -80,15 +92,21 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     ],
   },
   en: {
-    documentTitle: "Justino Agent",
-    appTitle: "Justino Agent 🐶",
-    tagline: "Your virtual assistant for traveling with dogs under SENASICA rules",
-    logoAlt: "SENASICA logo",
+    documentTitle: "Justino · Travel with your dog between Mexico and the U.S.",
+    metaDescription: "Justino explains SENASICA's requirements for traveling with dogs between Mexico and the United States.",
+    headerBadge: "with SENASICA information",
+    navLabel: "Main",
+    senasicaSite: "SENASICA website",
+    newChat: "New conversation",
     you: "You",
     justino: "Justino",
-    thinking: "Justino is sniffing out the answer… 🐾",
-    inputPlaceholder: "Type your question...",
+    thinking: "Justino is sniffing out the answer…",
+    composerPlaceholder: "Ask Justino…",
+    composerLabel: "Your question for Justino",
     send: "Send",
+    disclaimer: "General guidance only. Confirm with SENASICA before you travel.",
+    copy: "Copy",
+    copied: "Copied",
     genericError: "Something went wrong asking Justino.",
     outOfScope: "Outside Justino's scope",
     sourceLabels: {

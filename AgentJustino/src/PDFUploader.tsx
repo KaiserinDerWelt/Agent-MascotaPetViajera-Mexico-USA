@@ -46,7 +46,7 @@ function PDFUploader() {
         id="pdf-input"
       />
       <label htmlFor="pdf-input">
-        <Button variant="contained" component="span" disabled={loading}>
+        <Button variant="outlined" component="span" size="small" disabled={loading}>
           {loading ? "Cargando..." : "Subir PDF"}
         </Button>
       </label>
