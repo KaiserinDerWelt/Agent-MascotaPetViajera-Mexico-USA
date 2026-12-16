@@ -1,6 +1,5 @@
 import { useState, type ReactElement } from "react";
 import { Box, Typography, TextField, Button, Paper } from "@mui/material";
-import senasicaLogo from "./assets/senasica-logo.png";
 import { answerQueryWithMetadata, type AnswerSource } from "../lib/chat";
 import type { HistoryTurn } from "../lib/scope";
 
@@ -55,13 +54,7 @@ function ChatUI(): ReactElement {
   };
 
   return (
-    <Box sx={{ maxWidth: 600, margin: "auto", padding: 3 }}>
-      <Box sx={{ display: "flex", alignItems: "center", mb: 2 }}>
-        <img src={senasicaLogo} alt="SENASICA Logo" style={{ height: 60, marginRight: 16 }} />
-        <h2>Agente Justino 🐶</h2><br></br>
-      </Box>
-      <Box> <p style={{ marginLeft: "auto", fontStyle: "italic" }}>Tu asistente virtual de transporte de perros en SENASICA</p></Box>
-
+    <Box component="main" sx={{ flex: 1, width: "100%", maxWidth: 760, mx: "auto", px: 3, py: 6, boxSizing: "border-box" }}>
       <Paper
         sx={{
           p: 2,
