@@ -2,6 +2,7 @@ import { useState, type ReactElement } from "react";
 import { Box, Typography, TextField, Button, Paper } from "@mui/material";
 import { answerQueryWithMetadata, type AnswerSource } from "../lib/chat";
 import type { HistoryTurn } from "../lib/scope";
+import WelcomeHero from "./components/WelcomeHero";
 
 interface Message {
   user?: string;
@@ -30,10 +31,10 @@ function ChatUI(): ReactElement {
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
 
-  const handleSend = async () => {
-    if (!input.trim() || loading) return;
+  const handleSend = async (text: string = input) => {
+    if (!text.trim() || loading) return;
 
-    const userMessage = input.trim();
+    const userMessage = text.trim();
     const history = toHistory(messages);
     setMessages((prev) => [...prev, { user: userMessage }]);
     setInput("");
@@ -55,6 +56,8 @@ function ChatUI(): ReactElement {
 
   return (
     <Box component="main" sx={{ flex: 1, width: "100%", maxWidth: 760, mx: "auto", px: 3, py: 6, boxSizing: "border-box" }}>
+      {messages.length === 0 && <WelcomeHero onPick={(question) => void handleSend(question)} disabled={loading} />}
+
       <Paper
         sx={{
           p: 2,
