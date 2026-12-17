@@ -75,8 +75,8 @@ export type RankableMatch = {
 };
 
 /** Distinct query keywords (stemmed, stopwords out, glossary-expanded) found in the content. */
-function keywordScore(queryKeys: Set<string>, content: string): number {
-  const contentKeys = new Set(keywordTokens(content));
+function keywordScore(queryKeys: Set<string>, content: string, lang: Lang = DEFAULT_LANG): number {
+  const contentKeys = new Set(keywordTokens(content, lang));
   let score = 0;
   for (const key of queryKeys) if (contentKeys.has(key)) score++;
   return score;
@@ -87,10 +87,10 @@ function keywordScore(queryKeys: Set<string>, content: string): number {
  * fusion). Until 2026-11-12 the keyword score REPLACED the search order, which threw away correct
  * top results (e.g. "¿Qué debe incluir el certificado de buena salud?").
  */
-function rankMatches(query: string, matches: RankableMatch[]): RankableMatch[] {
-  const queryKeys = new Set(keywordTokens(expandQuery(query)));
+function rankMatches(query: string, matches: RankableMatch[], lang: Lang = DEFAULT_LANG): RankableMatch[] {
+  const queryKeys = new Set(keywordTokens(expandQuery(query, lang), lang));
   const byKeywords = matches
-    .map((match, index) => ({ index, score: keywordScore(queryKeys, match.content) }))
+    .map((match, index) => ({ index, score: keywordScore(queryKeys, match.content, lang) }))
     .sort((a, b) => b.score - a.score || a.index - b.index);
   const keywordRank = new Map(byKeywords.map((entry, rank) => [entry.index, rank]));
 
@@ -168,22 +168,31 @@ const CHUNK_LABEL = /^\[([^\]]+)\]\s*/;
  * Canonical questions for an answer like "de México a Estados Unidos" to Justino's greeting.
  * Written in SENASICA's own wording, so search finds the page for that direction.
  */
-const DIRECTION_QUESTIONS: Record<TravelDirection, string> = {
+const DIRECTION_QUESTIONS: Record<Lang, Record<TravelDirection, string>> = {
+  es: {
   mx_to_us:
     "Si viajas a Estados Unidos de América con tu perro: ¿necesito Certificado Zoosanitario para Exportación? certificado de salud, vigencia, Médico Veterinario Responsable Autorizado (MVRA), requisitos del CDC contra la rabia canina",
   us_to_mx:
     "Requisitos para ingresar a México con tu perro desde Estados Unidos (origen EUA): Certificado Zoosanitario para Importación (CZI), documento de inspección de gusano barrenador (GBG), inspección física",
+  },
+  // Same questions for the English rows (official names stay in Spanish there too).
+  en: {
+    mx_to_us:
+      "If you travel to the United States of America with your dog: do I need a Certificado Zoosanitario para Exportación? health certificate, validity, Médico Veterinario Responsable Autorizado (MVRA), CDC canine rabies requirements",
+    us_to_mx:
+      "Requirements for entering Mexico with your dog from the United States: Certificado Zoosanitario para Importación (CZI), screwworm inspection document (GBG), physical inspection",
+  },
 };
 
 /** Page titles about each direction: a direction answer only quotes those pages when any was retrieved. */
 const DIRECTION_PAGES: Record<TravelDirection, RegExp> = {
-  mx_to_us: /\b(a )?estados unidos\b|\bEUA\b/i,
-  us_to_mx: /\ba méxico\b/i,
+  mx_to_us: /\b(a )?estados unidos\b|\bEUA\b|\bunited states\b/i,
+  us_to_mx: /\ba méxico\b|\b(to|into|entering|enter) mexico\b/i,
 };
 /** Long enough for SENASICA's run-on sentences (the key Mexico → US rule is ~480 characters). */
 const MAX_EVIDENCE_SENTENCE = 600;
 
-/** Fixed wording of the extractive answer. The quoted sentences themselves stay in SENASICA's Spanish. */
+/** Fixed wording of the extractive answer. The quoted sentences are SENASICA's own (English rows for English, when stored). */
 const EVIDENCE_TEXT: Record<Lang, {
   directionIntro: Record<TravelDirection, string>;
   intro: string;
@@ -191,6 +200,8 @@ const EVIDENCE_TEXT: Record<Lang, {
   source: string;
   confirm: string;
   noDocuments: string;
+  /** Added to the intro when English answers quote Spanish passages (no English rows yet). */
+  quotedInSpanish: string;
 }> = {
   es: {
     directionIntro: {
@@ -202,15 +213,17 @@ const EVIDENCE_TEXT: Record<Lang, {
       "Olfateé toda mi información de SENASICA y no encontré ese dato 🐾. Para no darte una pista equivocada, confírmalo directamente con SENASICA antes de viajar.",
     source: "Fuente",
     confirm: "Antes de viajar, confírmalo con SENASICA para que tu perrito llegue sin contratiempos.",
+    quotedInSpanish: "",
     noDocuments:
       "Todavía no tengo información de SENASICA guardada para responder eso 🐾. Por ahora, consúltalo directamente con SENASICA.",
   },
   en: {
     directionIntro: {
-      mx_to_us: "Woof! To travel with your pup from Mexico to the United States, this is what SENASICA says (quoted in Spanish) 🐾:",
-      us_to_mx: "Woof! To enter Mexico with your pup from the United States, this is what SENASICA says (quoted in Spanish) 🐾:",
+      mx_to_us: "Woof! To travel with your pup from Mexico to the United States, this is what SENASICA says 🐾:",
+      us_to_mx: "Woof! To enter Mexico with your pup from the United States, this is what SENASICA says 🐾:",
     },
-    intro: "Woof! Here's what my nose found in SENASICA's information (quoted in Spanish) 🐾:",
+    intro: "Woof! Here's what my nose found in SENASICA's information 🐾:",
+    quotedInSpanish: "(quoted in Spanish)",
     notFound:
       "I sniffed through all my SENASICA information and couldn't find that 🐾. So I don't send you down the wrong trail, please confirm it directly with SENASICA before you travel.",
     source: "Source",
@@ -233,9 +246,16 @@ function splitRunOn(sentence: string): string[] {
  * Extractive answer used when no model is available: the sentences of the retrieved passages that
  * share the most keywords with the question (same Spanish matching as search: stemming + glossary).
  */
-function buildEvidenceAnswer(query: string, matches: RankableMatch[], direction?: TravelDirection, lang: Lang = DEFAULT_LANG): string {
+function buildEvidenceAnswer(
+  query: string,
+  matches: RankableMatch[],
+  direction?: TravelDirection,
+  lang: Lang = DEFAULT_LANG,
+  docsLang: Lang = DEFAULT_LANG,
+): string {
   const text = EVIDENCE_TEXT[lang];
-  const queryKeys = new Set(keywordTokens(expandQuery(query)));
+  const quotedInSpanish = lang === "en" && docsLang === "es";
+  const queryKeys = new Set(keywordTokens(expandQuery(query, docsLang), docsLang));
   const seen = new Set<string>();
 
   // A direction answer must not quote rules for the opposite direction.
@@ -259,7 +279,7 @@ function buildEvidenceAnswer(query: string, matches: RankableMatch[], direction?
       return true;
     })
     .map((entry) => {
-      const sentenceKeys = new Set(keywordTokens(entry.sentence));
+      const sentenceKeys = new Set(keywordTokens(entry.sentence, docsLang));
       let score = 0;
       for (const key of queryKeys) if (sentenceKeys.has(key)) score++;
       return { ...entry, score };
@@ -274,8 +294,9 @@ function buildEvidenceAnswer(query: string, matches: RankableMatch[], direction?
 
   const sources = [...new Set(chosen.map((entry) => entry.label).filter(Boolean))];
 
+  const intro = direction ? text.directionIntro[direction] : text.intro;
   return [
-    direction ? text.directionIntro[direction] : text.intro,
+    quotedInSpanish ? intro.replace(" 🐾:", ` ${text.quotedInSpanish} 🐾:`) : intro,
     ...chosen.map((entry) => `• ${entry.sentence}`),
     "",
     ...(sources.length ? [`${text.source}: ${sources.join("; ")}`, ""] : []),
@@ -422,7 +443,7 @@ export type AnswerQueryResult = {
  * 4. If no model answers: extractive answer from the retrieved chunks.
  */
 export type RetrievalResult =
-  | { ok: true; matches: RankableMatch[]; rankedMatches: RankableMatch[] }
+  | { ok: true; matches: RankableMatch[]; rankedMatches: RankableMatch[]; lang: Lang }
   | { ok: false; error: unknown };
 
 /** PostgREST error code for "function not found": the hybrid search SQL has not been run yet. */
@@ -430,22 +451,32 @@ const FUNCTION_NOT_FOUND = "PGRST202";
 
 /**
  * The retrieval half of the RAG pipeline: embed the query, search, then re-rank.
- * Uses hybrid search (vector + Spanish full-text, supabase/schema.sql step 7) when it exists,
+ * Uses hybrid search (vector + full-text, supabase/schema.sql step 7) when it exists,
  * otherwise vector search with the vet directory filtered out here.
+ *
+ * lang "en" searches the English rows (supabase/migrations/20261217_english_documents.sql +
+ * npm run translate-docs). When they don't exist yet, it searches the Spanish rows with Spanish
+ * terms added to the question (lib/queryBridge.ts). The result says which rows it used.
  * Exported so scripts/evalRetrieval.ts measures exactly what the app does.
  */
-export async function retrieveContext(retrievalQuery: string, matchCount = MATCH_COUNT): Promise<RetrievalResult> {
-  const queryEmbedding = await generateEmbedding(retrievalQuery);
+export async function retrieveContext(query: string, matchCount = MATCH_COUNT, lang: Lang = DEFAULT_LANG): Promise<RetrievalResult> {
+  if (lang === "en") {
+    const english = await searchEnglish(query, matchCount);
+    if (!english.ok || english.matches.length) return english;
+    return retrieveContext(bridgeQuery(query), matchCount, "es");
+  }
+
+  const queryEmbedding = await generateEmbedding(query);
   const supabaseClient = ensureSupabaseConfigured();
-  const includeDirectory = wantsDirectory(retrievalQuery);
+  const includeDirectory = wantsDirectory(query);
 
   const hybrid = await supabaseClient.rpc("match_documents_hybrid", {
-    query_text: keywordQuery(retrievalQuery),
+    query_text: keywordQuery(query),
     query_embedding: queryEmbedding,
     match_count: matchCount,
     include_directory: includeDirectory,
   });
-  if (!hybrid.error) return { ok: true, ...rankContext(retrievalQuery, (hybrid.data ?? []) as RankableMatch[]) };
+  if (!hybrid.error) return { ok: true, lang: "es", ...rankContext(query, (hybrid.data ?? []) as RankableMatch[]) };
   if (hybrid.error.code !== FUNCTION_NOT_FOUND) return { ok: false, error: hybrid.error };
 
   const { data, error } = await supabaseClient.rpc("match_documents", {
@@ -455,13 +486,32 @@ export async function retrieveContext(retrievalQuery: string, matchCount = MATCH
   if (error) return { ok: false, error };
 
   const hits = ((data ?? []) as RankableMatch[]).filter((hit) => includeDirectory || !isDirectoryChunk(hit.content));
-  return { ok: true, ...rankContext(retrievalQuery, hits.slice(0, matchCount)) };
+  return { ok: true, lang: "es", ...rankContext(query, hits.slice(0, matchCount)) };
+}
+
+/** English rows only. No rows (or no language support in the database yet) = empty result, not an error. */
+async function searchEnglish(query: string, matchCount: number): Promise<RetrievalResult> {
+  const queryEmbedding = await generateEmbedding(query);
+  const { data, error } = await ensureSupabaseConfigured().rpc("match_documents_hybrid", {
+    query_text: keywordQuery(query, "en"),
+    query_embedding: queryEmbedding,
+    match_count: matchCount,
+    include_directory: wantsDirectory(query),
+    query_lang: "en",
+  });
+  if (error?.code === FUNCTION_NOT_FOUND) return { ok: true, lang: "en", matches: [], rankedMatches: [] };
+  if (error) return { ok: false, error };
+  return { ok: true, lang: "en", ...rankContext(query, (data ?? []) as RankableMatch[], "en") };
 }
 
 /** Vector-search hits (best first) → the CONTEXT_CHUNKS passages Justino reads. Pure; used by evals too. */
-export function rankContext(retrievalQuery: string, hits: RankableMatch[]): { matches: RankableMatch[]; rankedMatches: RankableMatch[] } {
+export function rankContext(
+  retrievalQuery: string,
+  hits: RankableMatch[],
+  lang: Lang = DEFAULT_LANG,
+): { matches: RankableMatch[]; rankedMatches: RankableMatch[] } {
   const matches = dedupeMatches(hits);
-  const rankedMatches = rankMatches(retrievalQuery, expandMatchesIntoChunks(matches)).slice(0, CONTEXT_CHUNKS);
+  const rankedMatches = rankMatches(retrievalQuery, expandMatchesIntoChunks(matches), lang).slice(0, CONTEXT_CHUNKS);
   return { matches, rankedMatches };
 }
 
@@ -492,24 +542,24 @@ export async function answerQueryWithMetadata(query: string, history: HistoryTur
   // For follow-ups ("¿y cuánto tarda?"), search with the previous question too.
   const previousUserQuestion = [...history].reverse().find((turn) => turn.role === "user")?.content ?? "";
   // "de México a Estados Unidos" (answering Justino's greeting) becomes a real question.
-  // English questions get Spanish search terms added (lib/queryBridge.ts); Spanish ones pass through.
-  const retrievalQuery = bridgeQuery(
+  const retrievalQuery =
     scope.followUp && scope.direction
-      ? DIRECTION_QUESTIONS[scope.direction]
+      ? DIRECTION_QUESTIONS[lang][scope.direction]
       : scope.followUp && previousUserQuestion
         ? `${previousUserQuestion} ${cleanedQuery}`
-        : cleanedQuery,
-  );
+        : cleanedQuery;
 
   try {
-    const retrieval = await retrieveContext(retrievalQuery);
+    // English questions search the English rows, or the Spanish ones when there are none yet.
+    const retrieval = await retrieveContext(retrievalQuery, MATCH_COUNT, lang);
 
     if (!retrieval.ok) {
       console.warn("Supabase match_documents failed:", retrieval.error);
       return { answer: failures.database, source: "error", usedModel: false, fallback: true, chunkIds: [], scope };
     }
 
-    const { matches, rankedMatches } = retrieval;
+    const { matches, rankedMatches, lang: docsLang } = retrieval;
+    const searchedQuery = docsLang === lang ? retrievalQuery : bridgeQuery(retrievalQuery);
 
     if (!matches.length) {
       return {
@@ -523,7 +573,8 @@ export async function answerQueryWithMetadata(query: string, history: HistoryTur
     }
 
     const chunkIds = rankedMatches.map((entry) => entry.id).filter((id): id is number | string => id !== undefined);
-    const messages = buildChatMessages(formatContext(rankedMatches), scope.direction && scope.followUp ? retrievalQuery : cleanedQuery, history, lang);
+    const question = scope.direction && scope.followUp ? retrievalQuery : cleanedQuery;
+    const messages = buildChatMessages(formatContext(rankedMatches), question, history, lang, docsLang);
 
     // Model errors are non-fatal: without a model we still answer from the retrieved documents.
     const modelResult = await generateModelAnswer(messages, lang);
@@ -544,7 +595,7 @@ export async function answerQueryWithMetadata(query: string, history: HistoryTur
 
     console.info("RAG answer fallback to evidence", { query: cleanedQuery, chunkIds });
     return {
-      answer: buildEvidenceAnswer(retrievalQuery, rankedMatches, scope.followUp ? scope.direction : undefined, lang),
+      answer: buildEvidenceAnswer(searchedQuery, rankedMatches, scope.followUp ? scope.direction : undefined, lang, docsLang),
       source: "evidence",
       usedModel: false,
       fallback: true,

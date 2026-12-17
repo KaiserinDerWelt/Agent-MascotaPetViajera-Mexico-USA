@@ -66,10 +66,10 @@ export const SYSTEM_PROMPT_EN = [
 
 export const SYSTEM_PROMPTS: Record<Lang, string> = { es: SYSTEM_PROMPT, en: SYSTEM_PROMPT_EN };
 
-export function buildUserMessage(context: string, question: string, lang: Lang = "es"): string {
+export function buildUserMessage(context: string, question: string, lang: Lang = "es", contextLang: Lang = lang): string {
   if (lang === "en") {
     return [
-      "Reference information (in Spanish):",
+      contextLang === "es" ? "Reference information (in Spanish):" : "Reference information:",
       context.trim() || "(no information available)",
       "",
       `Question: ${question.trim()}`,
@@ -89,7 +89,14 @@ export function buildUserMessage(context: string, question: string, lang: Lang =
  * Full chat for the answer model: system rules, last turns of the conversation, then the
  * current question with its retrieved context. Only the final user turn carries context.
  */
-export function buildChatMessages(context: string, question: string, history: HistoryTurn[] = [], lang: Lang = "es"): ChatMessage[] {
+export function buildChatMessages(
+  context: string,
+  question: string,
+  history: HistoryTurn[] = [],
+  lang: Lang = "es",
+  /** Language of the retrieved passages: English rows when stored, otherwise SENASICA's Spanish. */
+  contextLang: Lang = "es",
+): ChatMessage[] {
   const recentHistory = history
     .filter((turn) => turn.content.trim())
     .slice(-4)
@@ -98,6 +105,6 @@ export function buildChatMessages(context: string, question: string, history: Hi
   return [
     { role: "system", content: SYSTEM_PROMPTS[lang] },
     ...recentHistory,
-    { role: "user", content: buildUserMessage(context, question, lang) },
+    { role: "user", content: buildUserMessage(context, question, lang, contextLang) },
   ];
 }
