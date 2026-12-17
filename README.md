@@ -29,9 +29,10 @@ The project was built for the **META · Gen 1, DEV.F - CPFIA** program of the Go
 
 ## What Justino does
 
-- Answers questions about dogs traveling between Mexico and the USA, in Spanish or English (ES | EN switch in the header).
+- Answers questions about dogs traveling between Mexico and the USA, in Spanish or English. It replies in the language of the question; the ES | EN switch in the header decides when the question is too short to tell.
 - Uses only the loaded SENASICA documents and does not invent costs, deadlines or phone numbers.
 - Declines questions outside its scope, such as other animals or other countries.
+- Has guardrails: it does not change its rules when asked to, does not help hide a dog or fake documents, gives no medical doses, and does not show an answer with numbers, costs or contacts that are not in the documents.
 - Reminds users to confirm the requirements with SENASICA before they travel.
 
 ## How it works
@@ -40,7 +41,7 @@ Justino uses retrieval-augmented generation (RAG):
 
 1. The SENASICA documents are split into short passages and stored in **Supabase** (Postgres with pgvector), each with a vector embedding.
 2. A question is turned into an embedding with `all-MiniLM-L6-v2`, which runs inside the app's server function (Transformers.js).
-3. A hybrid search (vector similarity plus Spanish full-text search) finds the most relevant passages. English questions are expanded with SENASICA's Spanish terms first.
+3. A hybrid search (vector similarity plus full-text search) finds the most relevant passages. Spanish questions search the original documents; English questions search English translations of them (`npm run translate-docs`), or the Spanish ones with added Spanish terms if no translations are stored.
 4. An open language model on **Ollama Cloud** (`glm-5.3-flash`, with `gpt-oss:20b` as fallback) writes the answer from those passages only. If no model is available, Justino quotes the relevant passages instead.
 
 **Stack:** React 19, TypeScript, Vite, Material UI, Transformers.js, Ollama Cloud, Supabase (pgvector), Vercel.
@@ -65,6 +66,7 @@ Useful commands:
 | `npm run lint` / `npm run typecheck` | ESLint and TypeScript checks |
 | `npm run build` | Production build into `dist/` |
 | `npm run eval:retrieval` | Measures search quality against a fixed set of questions |
+| `npm run translate-docs` | Translates the SENASICA passages to English and stores them with their embeddings |
 
 `/api/health` reports whether any setting is missing, both locally and in production. CI runs lint, typecheck, tests and build on every pull request.
 

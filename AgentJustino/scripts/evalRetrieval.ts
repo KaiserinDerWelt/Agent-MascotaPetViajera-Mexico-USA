@@ -3,14 +3,14 @@
 //   - raw vector search (match_documents, top 10): hit@1, hit@3, hit@10, MRR
 //   - the app's real context (retrieveContext in lib/chat.ts): what Justino actually gets to read
 // A retrieved chunk is a hit when it contains any of the question's `expect` phrases.
-// Needs: local Ollama with all-minilm:22m, VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in .env.
+// Needs: SUPABASE_URL and SUPABASE_ANON_KEY (or the VITE_ names) in .env. English questions search the
+// English rows (npm run translate-docs) when they exist, like the app does.
 // Run: npm run eval:retrieval [-- --verbose] [-- --out eval/results/baseline.json]
 import fs from "node:fs";
 import path from "node:path";
 import { ensureSupabaseConfigured } from "../lib/supabase.ts";
 import { describeEmbedder, generateEmbedding } from "../lib/embeddings.ts";
 import { retrieveContext } from "../lib/chat.ts";
-import { bridgeQuery } from "../lib/queryBridge.ts";
 
 type Question = { id: string; lang: string; q: string; expect: string[]; set?: string };
 type Row = { id: string; content: string; similarity: number };
@@ -33,6 +33,20 @@ export function normalize(text: string): string {
 function isHit(content: string, expect: string[]): boolean {
   const haystack = normalize(content);
   return expect.some((phrase) => haystack.includes(normalize(phrase)));
+}
+
+/** English rows → the Spanish rows they were translated from. */
+async function spanishSourcesOf(ids: Array<number | string | undefined>): Promise<string[]> {
+  const supabase = ensureSupabaseConfigured();
+  const wanted = ids.filter((id): id is number | string => id !== undefined);
+  if (!wanted.length) return [];
+  const links = await supabase.from("documents").select("source_id").in("id", wanted);
+  if (links.error) throw links.error;
+  const sourceIds = (links.data ?? []).map((row) => row.source_id as string).filter(Boolean);
+  if (!sourceIds.length) return [];
+  const sources = await supabase.from("documents").select("content").in("id", sourceIds);
+  if (sources.error) throw sources.error;
+  return (sources.data ?? []).map((row) => String(row.content ?? ""));
 }
 
 async function fetchAllContent(): Promise<string[]> {
@@ -77,10 +91,13 @@ async function main() {
     const rank = rows.findIndex((row) => isHit(row.content, question.expect)) + 1; // 0 = not found
     const uniqueTop3 = new Set(rows.slice(0, 3).map((row) => normalize(row.content))).size;
 
-    // Same query the app searches with: English questions get Spanish terms added.
-    const context = await retrieveContext(bridgeQuery(question.q));
+    // Same search as the app: English questions use the English rows when they exist
+    // (their Spanish source is checked, since `expect` is Spanish), else Spanish terms are added.
+    const lang = question.lang === "en" ? "en" : "es";
+    const context = await retrieveContext(question.q, undefined, lang);
     if (!context.ok) throw context.error;
-    const contextHit = context.rankedMatches.some((match) => isHit(match.content, question.expect));
+    const contextTexts = context.lang === "en" ? await spanishSourcesOf(context.rankedMatches.map((match) => match.id)) : context.rankedMatches.map((match) => match.content);
+    const contextHit = contextTexts.some((content) => isHit(content, question.expect));
 
     results.push({ id: question.id, lang: question.lang, set: question.set ?? "tuning", rank, uniqueTop3, contextHit, topSimilarity: rows[0]?.similarity ?? 0 });
 

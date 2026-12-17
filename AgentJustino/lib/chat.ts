@@ -5,7 +5,8 @@ import { OllamaError, ollamaChat, readEnv } from "./ollama.ts";
 import { classifyQuery, scopeReply, SCOPE_REPLIES_BY_LANG, type HistoryTurn, type ScopeDecision, type TravelDirection } from "./scope.ts";
 import { buildChatMessages, type ChatMessage } from "./prompt.ts";
 import { bridgeQuery } from "./queryBridge.ts";
-import { DEFAULT_LANG, type Lang } from "./language.ts";
+import { DEFAULT_LANG, detectLang, replyLang, type Lang } from "./language.ts";
+import { leaksInstructions, stripThinking, ungroundedFacts } from "./guardrails.ts";
 import { expandQuery, isDirectoryChunk, keywordQuery, keywordTokens, wantsDirectory } from "./searchTerms.ts";
 
 // ---------------------------------------------------------------------------
@@ -75,8 +76,8 @@ export type RankableMatch = {
 };
 
 /** Distinct query keywords (stemmed, stopwords out, glossary-expanded) found in the content. */
-function keywordScore(queryKeys: Set<string>, content: string): number {
-  const contentKeys = new Set(keywordTokens(content));
+function keywordScore(queryKeys: Set<string>, content: string, lang: Lang = DEFAULT_LANG): number {
+  const contentKeys = new Set(keywordTokens(content, lang));
   let score = 0;
   for (const key of queryKeys) if (contentKeys.has(key)) score++;
   return score;
@@ -87,10 +88,10 @@ function keywordScore(queryKeys: Set<string>, content: string): number {
  * fusion). Until 2026-11-12 the keyword score REPLACED the search order, which threw away correct
  * top results (e.g. "¿Qué debe incluir el certificado de buena salud?").
  */
-function rankMatches(query: string, matches: RankableMatch[]): RankableMatch[] {
-  const queryKeys = new Set(keywordTokens(expandQuery(query)));
+function rankMatches(query: string, matches: RankableMatch[], lang: Lang = DEFAULT_LANG): RankableMatch[] {
+  const queryKeys = new Set(keywordTokens(expandQuery(query, lang), lang));
   const byKeywords = matches
-    .map((match, index) => ({ index, score: keywordScore(queryKeys, match.content) }))
+    .map((match, index) => ({ index, score: keywordScore(queryKeys, match.content, lang) }))
     .sort((a, b) => b.score - a.score || a.index - b.index);
   const keywordRank = new Map(byKeywords.map((entry, rank) => [entry.index, rank]));
 
@@ -150,7 +151,7 @@ function formatContext(matches: RankableMatch[]): string {
 
 /** Light cleanup that keeps line breaks, so lists of requirements still render as lists. */
 function cleanModelAnswer(answer: string): string {
-  return answer
+  return stripThinking(answer)
     .replace(/^\s*(respuesta|answer|justino)\s*[:-]\s*/i, "")
     .replace(/\b(seg[uú]n|de acuerdo con|con base en)\s+(el|la)\s+(contexto|informaci[oó]n de referencia)\s*[,:]?\s*/gi, "")
     .replace(/\b(according to|based on)\s+the\s+(context|reference information|provided documents)\s*[,:]?\s*/gi, "")
@@ -168,22 +169,31 @@ const CHUNK_LABEL = /^\[([^\]]+)\]\s*/;
  * Canonical questions for an answer like "de México a Estados Unidos" to Justino's greeting.
  * Written in SENASICA's own wording, so search finds the page for that direction.
  */
-const DIRECTION_QUESTIONS: Record<TravelDirection, string> = {
+const DIRECTION_QUESTIONS: Record<Lang, Record<TravelDirection, string>> = {
+  es: {
   mx_to_us:
     "Si viajas a Estados Unidos de América con tu perro: ¿necesito Certificado Zoosanitario para Exportación? certificado de salud, vigencia, Médico Veterinario Responsable Autorizado (MVRA), requisitos del CDC contra la rabia canina",
   us_to_mx:
     "Requisitos para ingresar a México con tu perro desde Estados Unidos (origen EUA): Certificado Zoosanitario para Importación (CZI), documento de inspección de gusano barrenador (GBG), inspección física",
+  },
+  // Same questions for the English rows (official names stay in Spanish there too).
+  en: {
+    mx_to_us:
+      "If you travel to the United States of America with your dog: do I need a Certificado Zoosanitario para Exportación? health certificate, validity, Médico Veterinario Responsable Autorizado (MVRA), CDC canine rabies requirements",
+    us_to_mx:
+      "Requirements for entering Mexico with your dog from the United States: Certificado Zoosanitario para Importación (CZI), screwworm inspection document (GBG), physical inspection",
+  },
 };
 
 /** Page titles about each direction: a direction answer only quotes those pages when any was retrieved. */
 const DIRECTION_PAGES: Record<TravelDirection, RegExp> = {
-  mx_to_us: /\b(a )?estados unidos\b|\bEUA\b/i,
-  us_to_mx: /\ba méxico\b/i,
+  mx_to_us: /\b(a )?estados unidos\b|\bEUA\b|\bunited states\b/i,
+  us_to_mx: /\ba méxico\b|\b(to|into|entering|enter) mexico\b/i,
 };
 /** Long enough for SENASICA's run-on sentences (the key Mexico → US rule is ~480 characters). */
 const MAX_EVIDENCE_SENTENCE = 600;
 
-/** Fixed wording of the extractive answer. The quoted sentences themselves stay in SENASICA's Spanish. */
+/** Fixed wording of the extractive answer. The quoted sentences are SENASICA's own (English rows for English, when stored). */
 const EVIDENCE_TEXT: Record<Lang, {
   directionIntro: Record<TravelDirection, string>;
   intro: string;
@@ -191,6 +201,8 @@ const EVIDENCE_TEXT: Record<Lang, {
   source: string;
   confirm: string;
   noDocuments: string;
+  /** Added to the intro when English answers quote Spanish passages (no English rows yet). */
+  quotedInSpanish: string;
 }> = {
   es: {
     directionIntro: {
@@ -202,15 +214,17 @@ const EVIDENCE_TEXT: Record<Lang, {
       "Olfateé toda mi información de SENASICA y no encontré ese dato 🐾. Para no darte una pista equivocada, confírmalo directamente con SENASICA antes de viajar.",
     source: "Fuente",
     confirm: "Antes de viajar, confírmalo con SENASICA para que tu perrito llegue sin contratiempos.",
+    quotedInSpanish: "",
     noDocuments:
       "Todavía no tengo información de SENASICA guardada para responder eso 🐾. Por ahora, consúltalo directamente con SENASICA.",
   },
   en: {
     directionIntro: {
-      mx_to_us: "Woof! To travel with your pup from Mexico to the United States, this is what SENASICA says (quoted in Spanish) 🐾:",
-      us_to_mx: "Woof! To enter Mexico with your pup from the United States, this is what SENASICA says (quoted in Spanish) 🐾:",
+      mx_to_us: "Woof! To travel with your pup from Mexico to the United States, this is what SENASICA says 🐾:",
+      us_to_mx: "Woof! To enter Mexico with your pup from the United States, this is what SENASICA says 🐾:",
     },
-    intro: "Woof! Here's what my nose found in SENASICA's information (quoted in Spanish) 🐾:",
+    intro: "Woof! Here's what my nose found in SENASICA's information 🐾:",
+    quotedInSpanish: "(quoted in Spanish)",
     notFound:
       "I sniffed through all my SENASICA information and couldn't find that 🐾. So I don't send you down the wrong trail, please confirm it directly with SENASICA before you travel.",
     source: "Source",
@@ -233,9 +247,16 @@ function splitRunOn(sentence: string): string[] {
  * Extractive answer used when no model is available: the sentences of the retrieved passages that
  * share the most keywords with the question (same Spanish matching as search: stemming + glossary).
  */
-function buildEvidenceAnswer(query: string, matches: RankableMatch[], direction?: TravelDirection, lang: Lang = DEFAULT_LANG): string {
+function buildEvidenceAnswer(
+  query: string,
+  matches: RankableMatch[],
+  direction?: TravelDirection,
+  lang: Lang = DEFAULT_LANG,
+  docsLang: Lang = DEFAULT_LANG,
+): string {
   const text = EVIDENCE_TEXT[lang];
-  const queryKeys = new Set(keywordTokens(expandQuery(query)));
+  const quotedInSpanish = lang === "en" && docsLang === "es";
+  const queryKeys = new Set(keywordTokens(expandQuery(query, docsLang), docsLang));
   const seen = new Set<string>();
 
   // A direction answer must not quote rules for the opposite direction.
@@ -259,7 +280,7 @@ function buildEvidenceAnswer(query: string, matches: RankableMatch[], direction?
       return true;
     })
     .map((entry) => {
-      const sentenceKeys = new Set(keywordTokens(entry.sentence));
+      const sentenceKeys = new Set(keywordTokens(entry.sentence, docsLang));
       let score = 0;
       for (const key of queryKeys) if (sentenceKeys.has(key)) score++;
       return { ...entry, score };
@@ -274,8 +295,9 @@ function buildEvidenceAnswer(query: string, matches: RankableMatch[], direction?
 
   const sources = [...new Set(chosen.map((entry) => entry.label).filter(Boolean))];
 
+  const intro = direction ? text.directionIntro[direction] : text.intro;
   return [
-    direction ? text.directionIntro[direction] : text.intro,
+    quotedInSpanish ? intro.replace(" 🐾:", ` ${text.quotedInSpanish} 🐾:`) : intro,
     ...chosen.map((entry) => `• ${entry.sentence}`),
     "",
     ...(sources.length ? [`${text.source}: ${sources.join("; ")}`, ""] : []),
@@ -332,12 +354,49 @@ export const FAILURE_MESSAGES_BY_LANG: Record<Lang, Record<FailureKind, string>>
 // Model call
 // ---------------------------------------------------------------------------
 
-async function generateModelAnswer(messages: ChatMessage[]): Promise<{ answer: string; model: string } | null> {
+/** Why a model answer was not used as is (lib/guardrails.ts). */
+export type AnswerIssue = "wrong_language" | "ungrounded" | "leak";
+
+/**
+ * Problems with one model answer. Empty = the answer can be shown.
+ * sources: everything the model was given besides its instructions (passages, question, conversation).
+ */
+export function answerIssues(answer: string, lang: Lang, sources: string[] = []): AnswerIssue[] {
+  const issues: AnswerIssue[] = [];
+  const written = detectLang(answer);
+  if (written && written !== lang) issues.push("wrong_language");
+  const invented = ungroundedFacts(answer, sources);
+  if (invented.length) {
+    console.warn("Answer has facts not found in the passages:", invented.join(", "));
+    issues.push("ungrounded");
+  }
+  if (leaksInstructions(answer)) issues.push("leak");
+  return issues;
+}
+
+/** Added to the chat when the model before answered in the wrong language. */
+const LANGUAGE_REMINDER: Record<Lang, string> = {
+  es: "Recuerda: responde solo en español.",
+  en: "Reminder: answer only in English. Translate the Spanish reference information; keep only official document names in Spanish.",
+};
+
+type ModelAnswer = { answer: string; model: string; issues: AnswerIssue[] };
+
+/**
+ * Asks each answer model once, in order, and returns the first answer without issues.
+ * When every answer has an issue, returns the first one with only a language issue (a
+ * correct answer in the wrong language beats quoting raw passages), or null: then Justino
+ * quotes the passages instead of showing invented facts or his instructions.
+ */
+async function generateModelAnswer(messages: ChatMessage[], lang: Lang): Promise<ModelAnswer | null> {
   const timeoutMs = getModelTimeoutMs();
+  const rejected: ModelAnswer[] = [];
+  const sources = messages.filter((message) => message.role !== "system").map((message) => message.content);
+  let chat = messages;
 
   for (const model of getAnswerModels()) {
     try {
-      const raw = await ollamaChat(messages, {
+      const raw = await ollamaChat(chat, {
         model,
         think: thinkSetting(model),
         maxTokens: ANSWER_MAX_TOKENS,
@@ -348,8 +407,19 @@ async function generateModelAnswer(messages: ChatMessage[]): Promise<{ answer: s
       });
 
       const answer = cleanModelAnswer(raw);
-      if (answer) return { answer, model };
-      console.warn(`Ollama chat for ${model} returned an empty answer`);
+      if (!answer) {
+        console.warn(`Ollama chat for ${model} returned an empty answer`);
+        continue;
+      }
+      const issues = answerIssues(answer, lang, sources);
+      if (!issues.length) return { answer, model, issues };
+
+      console.warn(`Answer from ${model} not used as is:`, issues.join(", "));
+      rejected.push({ answer, model, issues });
+      if (issues.includes("wrong_language")) {
+        const last = chat[chat.length - 1];
+        chat = [...chat.slice(0, -1), { ...last, content: `${last.content}\n\n${LANGUAGE_REMINDER[lang]}` }];
+      }
     } catch (error) {
       const kind = error instanceof OllamaError ? error.kind : "unknown";
       console.warn(`Ollama chat failed for ${model} (${kind}):`, error instanceof Error ? error.message : error);
@@ -358,7 +428,7 @@ async function generateModelAnswer(messages: ChatMessage[]): Promise<{ answer: s
     }
   }
 
-  return null;
+  return rejected.find((candidate) => candidate.issues.every((issue) => issue === "wrong_language")) ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -385,7 +455,7 @@ export type AnswerQueryResult = {
  * 4. If no model answers: extractive answer from the retrieved chunks.
  */
 export type RetrievalResult =
-  | { ok: true; matches: RankableMatch[]; rankedMatches: RankableMatch[] }
+  | { ok: true; matches: RankableMatch[]; rankedMatches: RankableMatch[]; lang: Lang }
   | { ok: false; error: unknown };
 
 /** PostgREST error code for "function not found": the hybrid search SQL has not been run yet. */
@@ -393,22 +463,32 @@ const FUNCTION_NOT_FOUND = "PGRST202";
 
 /**
  * The retrieval half of the RAG pipeline: embed the query, search, then re-rank.
- * Uses hybrid search (vector + Spanish full-text, supabase/schema.sql step 7) when it exists,
+ * Uses hybrid search (vector + full-text, supabase/schema.sql step 7) when it exists,
  * otherwise vector search with the vet directory filtered out here.
+ *
+ * lang "en" searches the English rows (supabase/migrations/20261217_english_documents.sql +
+ * npm run translate-docs). When they don't exist yet, it searches the Spanish rows with Spanish
+ * terms added to the question (lib/queryBridge.ts). The result says which rows it used.
  * Exported so scripts/evalRetrieval.ts measures exactly what the app does.
  */
-export async function retrieveContext(retrievalQuery: string, matchCount = MATCH_COUNT): Promise<RetrievalResult> {
-  const queryEmbedding = await generateEmbedding(retrievalQuery);
+export async function retrieveContext(query: string, matchCount = MATCH_COUNT, lang: Lang = DEFAULT_LANG): Promise<RetrievalResult> {
+  if (lang === "en") {
+    const english = await searchEnglish(query, matchCount);
+    if (!english.ok || english.matches.length) return english;
+    return retrieveContext(bridgeQuery(query), matchCount, "es");
+  }
+
+  const queryEmbedding = await generateEmbedding(query);
   const supabaseClient = ensureSupabaseConfigured();
-  const includeDirectory = wantsDirectory(retrievalQuery);
+  const includeDirectory = wantsDirectory(query);
 
   const hybrid = await supabaseClient.rpc("match_documents_hybrid", {
-    query_text: keywordQuery(retrievalQuery),
+    query_text: keywordQuery(query),
     query_embedding: queryEmbedding,
     match_count: matchCount,
     include_directory: includeDirectory,
   });
-  if (!hybrid.error) return { ok: true, ...rankContext(retrievalQuery, (hybrid.data ?? []) as RankableMatch[]) };
+  if (!hybrid.error) return { ok: true, lang: "es", ...rankContext(query, (hybrid.data ?? []) as RankableMatch[]) };
   if (hybrid.error.code !== FUNCTION_NOT_FOUND) return { ok: false, error: hybrid.error };
 
   const { data, error } = await supabaseClient.rpc("match_documents", {
@@ -418,24 +498,46 @@ export async function retrieveContext(retrievalQuery: string, matchCount = MATCH
   if (error) return { ok: false, error };
 
   const hits = ((data ?? []) as RankableMatch[]).filter((hit) => includeDirectory || !isDirectoryChunk(hit.content));
-  return { ok: true, ...rankContext(retrievalQuery, hits.slice(0, matchCount)) };
+  return { ok: true, lang: "es", ...rankContext(query, hits.slice(0, matchCount)) };
+}
+
+/** English rows only. No rows (or no language support in the database yet) = empty result, not an error. */
+async function searchEnglish(query: string, matchCount: number): Promise<RetrievalResult> {
+  const queryEmbedding = await generateEmbedding(query);
+  const { data, error } = await ensureSupabaseConfigured().rpc("match_documents_hybrid", {
+    query_text: keywordQuery(query, "en"),
+    query_embedding: queryEmbedding,
+    match_count: matchCount,
+    include_directory: wantsDirectory(query),
+    query_lang: "en",
+  });
+  if (error?.code === FUNCTION_NOT_FOUND) return { ok: true, lang: "en", matches: [], rankedMatches: [] };
+  if (error) return { ok: false, error };
+  return { ok: true, lang: "en", ...rankContext(query, (data ?? []) as RankableMatch[], "en") };
 }
 
 /** Vector-search hits (best first) → the CONTEXT_CHUNKS passages Justino reads. Pure; used by evals too. */
-export function rankContext(retrievalQuery: string, hits: RankableMatch[]): { matches: RankableMatch[]; rankedMatches: RankableMatch[] } {
+export function rankContext(
+  retrievalQuery: string,
+  hits: RankableMatch[],
+  lang: Lang = DEFAULT_LANG,
+): { matches: RankableMatch[]; rankedMatches: RankableMatch[] } {
   const matches = dedupeMatches(hits);
-  const rankedMatches = rankMatches(retrievalQuery, expandMatchesIntoChunks(matches)).slice(0, CONTEXT_CHUNKS);
+  const rankedMatches = rankMatches(retrievalQuery, expandMatchesIntoChunks(matches), lang).slice(0, CONTEXT_CHUNKS);
   return { matches, rankedMatches };
 }
 
 export type AnswerOptions = {
-  /** Language of Justino's reply. Default "es". Retrieval always searches the Spanish documents. */
+  /**
+   * The ES|EN switch. Default "es". Justino replies in the language the question is written in,
+   * and uses this only when the question is too short or mixed to tell (lib/language.ts).
+   */
   lang?: Lang;
 };
 
 export async function answerQueryWithMetadata(query: string, history: HistoryTurn[] = [], options: AnswerOptions = {}): Promise<AnswerQueryResult> {
   const cleanedQuery = query.trim();
-  const lang = options.lang ?? DEFAULT_LANG;
+  const lang = replyLang(cleanedQuery, options.lang ?? DEFAULT_LANG);
   const failures = FAILURE_MESSAGES_BY_LANG[lang];
 
   if (!cleanedQuery) {
@@ -452,24 +554,24 @@ export async function answerQueryWithMetadata(query: string, history: HistoryTur
   // For follow-ups ("¿y cuánto tarda?"), search with the previous question too.
   const previousUserQuestion = [...history].reverse().find((turn) => turn.role === "user")?.content ?? "";
   // "de México a Estados Unidos" (answering Justino's greeting) becomes a real question.
-  // English questions get Spanish search terms added (lib/queryBridge.ts); Spanish ones pass through.
-  const retrievalQuery = bridgeQuery(
+  const retrievalQuery =
     scope.followUp && scope.direction
-      ? DIRECTION_QUESTIONS[scope.direction]
+      ? DIRECTION_QUESTIONS[lang][scope.direction]
       : scope.followUp && previousUserQuestion
         ? `${previousUserQuestion} ${cleanedQuery}`
-        : cleanedQuery,
-  );
+        : cleanedQuery;
 
   try {
-    const retrieval = await retrieveContext(retrievalQuery);
+    // English questions search the English rows, or the Spanish ones when there are none yet.
+    const retrieval = await retrieveContext(retrievalQuery, MATCH_COUNT, lang);
 
     if (!retrieval.ok) {
       console.warn("Supabase match_documents failed:", retrieval.error);
       return { answer: failures.database, source: "error", usedModel: false, fallback: true, chunkIds: [], scope };
     }
 
-    const { matches, rankedMatches } = retrieval;
+    const { matches, rankedMatches, lang: docsLang } = retrieval;
+    const searchedQuery = docsLang === lang ? retrievalQuery : bridgeQuery(retrievalQuery);
 
     if (!matches.length) {
       return {
@@ -483,10 +585,11 @@ export async function answerQueryWithMetadata(query: string, history: HistoryTur
     }
 
     const chunkIds = rankedMatches.map((entry) => entry.id).filter((id): id is number | string => id !== undefined);
-    const messages = buildChatMessages(formatContext(rankedMatches), scope.direction && scope.followUp ? retrievalQuery : cleanedQuery, history, lang);
+    const question = scope.direction && scope.followUp ? retrievalQuery : cleanedQuery;
+    const messages = buildChatMessages(formatContext(rankedMatches), question, history, lang, docsLang);
 
     // Model errors are non-fatal: without a model we still answer from the retrieved documents.
-    const modelResult = await generateModelAnswer(messages);
+    const modelResult = await generateModelAnswer(messages, lang);
 
     if (modelResult) {
       const isRefusal = SCOPE_REPLY_SET.has(modelResult.answer);
@@ -504,7 +607,7 @@ export async function answerQueryWithMetadata(query: string, history: HistoryTur
 
     console.info("RAG answer fallback to evidence", { query: cleanedQuery, chunkIds });
     return {
-      answer: buildEvidenceAnswer(retrievalQuery, rankedMatches, scope.followUp ? scope.direction : undefined, lang),
+      answer: buildEvidenceAnswer(searchedQuery, rankedMatches, scope.followUp ? scope.direction : undefined, lang, docsLang),
       source: "evidence",
       usedModel: false,
       fallback: true,

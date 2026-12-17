@@ -29,9 +29,10 @@ El proyecto se desarrolló en el programa **META · Gen 1, DEV.F - CPFIA** del G
 
 ## Qué hace Justino
 
-- Responde preguntas sobre viajar con perros entre México y Estados Unidos, en español o inglés (selector ES | EN en el encabezado).
+- Responde preguntas sobre viajar con perros entre México y Estados Unidos, en español o inglés. Contesta en el idioma de la pregunta; el selector ES | EN del encabezado decide cuando la pregunta es muy corta para saberlo.
 - Usa solo los documentos del SENASICA cargados y no inventa costos, plazos ni teléfonos.
 - No responde preguntas fuera de su alcance, como otros animales u otros países.
+- Tiene límites de seguridad: no cambia sus reglas aunque se lo pidan, no ayuda a esconder perros ni a falsificar documentos, no da dosis de medicamentos y no muestra respuestas con cifras, costos o contactos que no estén en los documentos.
 - Recuerda confirmar los requisitos con el SENASICA antes de viajar.
 
 ## Cómo funciona
@@ -40,7 +41,7 @@ Justino usa generación aumentada por recuperación (RAG):
 
 1. Los documentos del SENASICA se dividen en fragmentos cortos y se guardan en **Supabase** (Postgres con pgvector), cada uno con su *embedding*.
 2. La pregunta se convierte en un *embedding* con `all-MiniLM-L6-v2`, que corre dentro de la función de servidor de la app (Transformers.js).
-3. Una búsqueda híbrida (similitud vectorial más búsqueda de texto completo en español) encuentra los fragmentos más relevantes. Las preguntas en inglés se complementan antes con los términos en español del SENASICA.
+3. Una búsqueda híbrida (similitud vectorial más búsqueda de texto completo) encuentra los fragmentos más relevantes. Las preguntas en español buscan en los documentos originales; las preguntas en inglés buscan en sus traducciones al inglés (`npm run translate-docs`) o, si no hay traducciones guardadas, en los documentos en español con términos en español añadidos.
 4. Un modelo de lenguaje abierto en **Ollama Cloud** (`glm-5.3-flash`, con `gpt-oss:20b` como respaldo) redacta la respuesta solo con esos fragmentos. Si ningún modelo está disponible, Justino cita los fragmentos relevantes.
 
 **Tecnologías:** React 19, TypeScript, Vite, Material UI, Transformers.js, Ollama Cloud, Supabase (pgvector), Vercel.
@@ -65,6 +66,7 @@ Comandos útiles:
 | `npm run lint` / `npm run typecheck` | Revisión con ESLint y TypeScript |
 | `npm run build` | Compilación de producción en `dist/` |
 | `npm run eval:retrieval` | Mide la calidad de la búsqueda con un conjunto fijo de preguntas |
+| `npm run translate-docs` | Traduce al inglés los fragmentos del SENASICA y los guarda con sus *embeddings* |
 
 `/api/health` indica si falta alguna configuración, tanto en local como en producción. La CI ejecuta lint, typecheck, pruebas y compilación en cada pull request.
 
