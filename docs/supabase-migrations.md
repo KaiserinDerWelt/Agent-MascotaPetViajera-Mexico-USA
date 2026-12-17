@@ -61,3 +61,21 @@ The code can go back to the previous `main` without touching the database. To re
 read-only: it drops the anon insert/delete policies and revokes write grants. Uploads then go through
 `api/documents.ts` (needs `DOCS_ADMIN_TOKEN` and `SUPABASE_SERVICE_ROLE_KEY` in Vercel), and the
 scripts that write need `SUPABASE_SERVICE_ROLE_KEY` in `.env`. The file ends with two check queries.
+
+## English documents (2026-12-17)
+
+`AgentJustino/supabase/migrations/20261217_english_documents.sql` adds English rows next to the
+Spanish ones:
+
+- `lang` (`'es'` or `'en'`; existing rows become `'es'`), `source_id` (the Spanish row an English
+  row was translated from, deleted with it) and `source_hash` (the Spanish `content_hash` it was
+  translated from).
+- `fts` is rebuilt in each row's language (Spanish or English stemming).
+- `match_documents_hybrid` gets `query_lang` and `match_documents` gets `filter_lang`, both
+  defaulting to `'es'`. App versions that don't pass them keep searching only Spanish rows, so the
+  migration can run before or after the deploy.
+
+Order: run the migration in the SQL Editor, then `npm run translate-docs` (preview, writes nothing),
+then `npm run translate-docs -- --yes`. Until English rows exist, English questions search the
+Spanish rows as before. Re-run `translate-docs -- --yes` after uploading new PDFs: it only
+translates new or changed chunks.

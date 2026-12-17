@@ -1,6 +1,6 @@
 # Justino: technical documentation
 
-Current state of the project as of **December 16, 2026**. For a short overview, see the README in [English](README.md), [German](README.de.md) or [Spanish](README.es.md).
+Current state of the project as of **December 17, 2026**. For a short overview, see the README in [English](README.md), [German](README.de.md) or [Spanish](README.es.md).
 
 - **Production:** https://agent-mascota-pet-viajera-mexico-us.vercel.app/ (Vercel)
 - **App code:** [`AgentJustino/`](AgentJustino/)
@@ -81,6 +81,9 @@ Justino used Hugging Face Inference Providers until November 2026. It moved to O
     │   ├── chat.ts           RAG pipeline: answerQueryWithMetadata()
     │   ├── scope.ts          Operational scope guard (dogs, Mexico ↔ USA)
     │   ├── prompt.ts         System prompt + message format (shared with LoRA training)
+    │   ├── guardrails.ts     Manipulation/evasion checks, history limits, invented-fact check on answers
+    │   ├── language.ts       ES | EN, detectLang() / replyLang(): reply in the question's language
+    │   ├── translation.ts    Translation prompt + checks for the English document rows
     │   ├── scope.test.ts     Scope guard and prompt tests (npm test)
     │   ├── embeddings.ts     generateEmbedding()
     │   ├── ollama.ts         Ollama client: ollamaEmbed(), ollamaChat(), OllamaError
@@ -107,19 +110,20 @@ Justino used Hugging Face Inference Providers until November 2026. It moved to O
 
 Entry point: `answerQueryWithMetadata(query, history)` in [`lib/chat.ts`](AgentJustino/lib/chat.ts), called by [`ChatUI.tsx`](AgentJustino/src/ChatUI.tsx). The chat sends the last 6 messages as `history`, so follow-up questions work.
 
-1. **Scope guard (no network, no model call):** `classifyQuery()` in [`lib/scope.ts`](AgentJustino/lib/scope.ts) decides whether the question is in scope. See [§3.1](#31-operational-scope).
+0. **Reply language:** `replyLang()` in [`lib/language.ts`](AgentJustino/lib/language.ts): the language the question is written in, or the ES | EN switch when the question is too short or mixed to tell. See [§3.0](#30-languages-spanish-and-english).
+1. **Scope guard (no network, no model call):** `classifyQuery()` in [`lib/scope.ts`](AgentJustino/lib/scope.ts) decides whether the question is in scope. See [§3.1](#31-operational-scope) and the guardrails in [§3.4](#34-guardrails).
    - Greetings, "¿qué puedes hacer?" and thanks get a fixed reply.
    - Out-of-scope questions get a fixed reply, chosen by the reason.
    - Only in-scope questions go on to step 2.
 2. **Embed:** `generateEmbedding()` calls `/ollama/api/embed`, which the proxy answers in-process with all-MiniLM-L6-v2 (384 dimensions; same vectors as Ollama's `all-minilm:22m`). For a follow-up ("¿y cuánto tarda?"), the previous question is included so the search has enough context.
-3. **Retrieve:** `retrieveContext()` calls `supabase.rpc("match_documents_hybrid", { query_text, query_embedding, match_count: 10, include_directory })`: vector search plus Spanish full-text search, merged with reciprocal rank fusion. SENASICA's vet directory is left out unless the question asks for vets. If the function doesn't exist yet (schema step 7), it falls back to `match_documents` (30 vector hits, directory filtered in code). See [`docs/supabase-migrations.md`](docs/supabase-migrations.md).
+3. **Retrieve:** `retrieveContext(query, 10, lang)` calls `supabase.rpc("match_documents_hybrid", { query_text, query_embedding, match_count: 10, include_directory })` (plus `query_lang: "en"` for English questions): vector search plus full-text search in the rows' language, merged with reciprocal rank fusion. SENASICA's vet directory is left out unless the question asks for vets. If the function doesn't exist yet (schema step 7), it falls back to `match_documents` (30 vector hits, directory filtered in code). See [`docs/supabase-migrations.md`](docs/supabase-migrations.md).
 4. **Post-process:** drop SENASICA page headers and footers, dedupe, split matches into 600-character chunks, re-rank them by keyword overlap with the question, and keep the top 4, numbered `[1]` to `[4]`.
-5. **Generate:** Ollama `/api/chat` with the messages from `buildChatMessages()` in [`lib/prompt.ts`](AgentJustino/lib/prompt.ts): the system prompt, the last 4 turns, then the context and the question (`num_predict: 320`, `temperature: 0.3`, `top_p: 0.9`, `num_ctx: 4096`, `keep_alive: 30m`, 60-second timeout).
+5. **Generate:** Ollama `/api/chat` with the messages from `buildChatMessages()` in [`lib/prompt.ts`](AgentJustino/lib/prompt.ts): the system prompt, the last 4 turns (`safeHistory()`), then the context and the question (`num_predict: 512`, `temperature: 0.3`, `top_p: 0.9`, `num_ctx: 4096`, `keep_alive: 30m`, 60-second timeout).
    - Models, in order (see [§3.2](#32-answer-model-and-lora-fine-tuned-model)): `VITE_OLLAMA_CHAT_MODEL` (default `glm-5.3-flash`), then `VITE_OLLAMA_FALLBACK_MODELS` (default `gpt-oss:20b`). Both are Ollama Cloud models. The list of cloud model names is at https://ollama.com/api/tags.
    - **One call per model, at most `VITE_LLM_MAX_MODEL_CALLS` (default 2) calls per question.** A missing model or a timeout moves on to the next model. These errors stop immediately, because every model on the account would fail the same way: unreachable, 401/403 (bad or missing key), 402 (no usage credits) and 429 (usage limit).
    - `num_ctx` is always set explicitly: Ollama's default context window is small and silently cuts the start of the prompt, which would remove the system prompt and the scope rules.
 6. **Compose:**
-   - If the model answered: the cleaned model answer. Line breaks are kept, so lists still show as lists.
+   - If the model answered and the answer passes the checks in [§3.4](#34-guardrails): the cleaned model answer. Line breaks are kept, so lists still show as lists.
    - If the model's reply is one of the scope refusals, it's labeled as out of scope.
    - If no model answered: up to 3 of the most relevant sentences from the retrieved text, followed by "confírmalo con SENASICA".
 
@@ -130,9 +134,10 @@ The result carries `source` (`model` | `evidence` | `guardrail` | `error`), `sco
 Justino answers in Spanish (default) or English. The user picks the language with the ES | EN switch in the app header (`src/components/AppHeader.tsx`); the first load uses `?lang=en|es`, then the last choice (localStorage `justino.lang`), then the browser language.
 
 - **UI copy:** every chat string is in [`src/i18n/strings.ts`](AgentJustino/src/i18n/strings.ts); components read it with `useLanguage().t`.
-- **Justino's replies:** `answerQueryWithMetadata(query, history, { lang })`. Fixed replies (`SCOPE_REPLIES` / `SCOPE_REPLIES_EN` in `lib/scope.ts`), failure messages and the extractive fallback follow `lang`. The English system prompt (`SYSTEM_PROMPT_EN` in `lib/prompt.ts`) tells the model to translate the Spanish passages faithfully and keep official document names in Spanish with an English explanation. Spanish stays the default, so the LoRA prompt format is unchanged.
-- **Retrieval stays Spanish:** the SENASICA documents and full-text search are Spanish. [`lib/queryBridge.ts`](AgentJustino/lib/queryBridge.ts) detects English questions (in either UI language) and adds SENASICA's Spanish wording from a small offline glossary before search, e.g. "rabies vaccine" → "rabia vacuna antirrábica". No extra model call. `npm run eval:retrieval` uses the same bridged query; its English rows show the effect.
-- **Fallback answers in English** quote SENASICA's sentences in Spanish and say so.
+- **Reply language:** `answerQueryWithMetadata(query, history, { lang })` answers in the language the question is written in (`detectLang()` counts English and Spanish function words), so "Does my dog need a rabies vaccine?" gets English even with the switch on ES. The switch (`lang`) decides when the question doesn't say ("CZI", "Hola"). Fixed replies (`SCOPE_REPLIES` / `SCOPE_REPLIES_EN` in `lib/scope.ts`), failure messages and the extractive fallback follow the reply language. A model answer written in the other language is not shown as is: the next model is asked with a language reminder.
+- **English documents:** English questions search English translations of the SENASICA chunks (rows with `lang = 'en'`, created by `npm run translate-docs`, see [§6](#6-maintenance-scripts)), with English full-text search and English keyword re-ranking. The embedding model (all-MiniLM-L6-v2) was trained mostly on English, so this is also the better match for it. Official names stay in Spanish with an English explanation, so people recognize them at the border.
+- **Until English rows exist** (or if the database has no `lang` column yet), English questions search the Spanish rows: [`lib/queryBridge.ts`](AgentJustino/lib/queryBridge.ts) adds SENASICA's Spanish wording from a small offline glossary, e.g. "rabies vaccine" → "rabia vacuna antirrábica", the model translates the passages, and fallback answers quote them in Spanish and say so.
+- `npm run eval:retrieval` searches the same way as the app; English hits are checked against their Spanish source rows.
 
 ### 3.1 Operational scope
 
@@ -151,6 +156,8 @@ Justino answers in Spanish (default) or English. The user picks the language wit
 
    Generic "mascota" or "pet" is accepted, and the answer covers dogs.
 
+Messages that try to change Justino's rules, ask to dodge inspection or are too long are stopped before these rules; see [§3.4](#34-guardrails).
+
 2. **System prompt (`lib/prompt.ts`).** It repeats the scope and tells the model to reply with the **exact same refusal sentences** when a question gets past the guard. It also tells the model to use only the reference text, never invent costs, deadlines or phone numbers, ask about the travel direction when it matters, and keep answers to 2–5 sentences in Mexican Spanish.
 
 To change the scope, edit the patterns and `SCOPE_REPLIES` in `lib/scope.ts` and add cases to [`lib/scope.test.ts`](AgentJustino/lib/scope.test.ts).
@@ -159,11 +166,13 @@ To change the scope, edit the patterns and `SCOPE_REPLIES` in `lib/scope.ts` and
 
 Justino speaks as **a friendly pug who has made the trip between Mexico and the USA many times** and now explains SENASICA's rules to other families. The voice is defined in `SYSTEM_PROMPT` (`lib/prompt.ts`) and used in every fixed text: `SCOPE_REPLIES` in `lib/scope.ts`, the fallback answers and the error messages in `lib/chat.ts`, and the loading text in `ChatUI.tsx`.
 
-- Speaks as a dog in the first person, uses "tú", and calls the pet "tu perrito" or "tu peludo".
-- At most **one** dog expression ("¡Guau!", "mi olfato me dice", "moviendo la cola") and **one** emoji (🐶 or 🐾) per answer.
+- Speaks as a dog in the first person, uses "tú", and calls the pet "tu perrito", "tu lomito" or "tu peludo" (English: "your pup", "your dog", "your furry friend").
+- **Opens with the direct answer** in the first sentence, without filler such as "¡Claro que sí!" or "Great question!".
+- At most **one** dog expression per answer, **varied** between answers instead of always "¡Guau!" ("mi olfato me dice", "te lo digo moviendo la cola", "palabra de pug"; English: "my nose tells me", "tail-wagging tip", "pug's honor"), or none. At most **one** emoji (🐶 or 🐾), never inside a requirement.
 - **The personality never hides the rules:** requirements, deadlines and documents are stated exactly, without jokes.
 - Problems that could stop the trip (an expired vaccine, a missing document) are stated clearly and calmly.
-- When it helps, the answer ends with a practical tip or a short question.
+- Ends with **one** thing: a practical tip or a short question, not both. Lists use dashes from 3 requirements up.
+- The English prompt (`SYSTEM_PROMPT_EN`) is the same Justino in natural American English, not a word-for-word copy of the Spanish one; Spanish is allowed only for official names.
 
 Example of the target style:
 
@@ -253,6 +262,22 @@ No code change or redeploy is needed: the next question uses the credits.
 
 Run the answer model on your own Ollama instead. For example, set `OLLAMA_CHAT_UPSTREAM_URL` to a self-hosted Ollama, and `VITE_OLLAMA_CHAT_MODEL=gemma3:4b`. It costs nothing, but it only works while that machine is on, and answers are slower: about 20 seconds per answer on an Apple Silicon laptop once the model is loaded. See [§8](#8-development-and-deployment).
 
+### 3.4 Guardrails
+
+[`lib/guardrails.ts`](AgentJustino/lib/guardrails.ts) (tests in `guardrails.test.ts`). Fixed replies are in both languages in `lib/scope.ts`.
+
+| Where | Guardrail | What happens |
+|---|---|---|
+| Before the model | Tries to change Justino's rules or role, or asks for his instructions ("ignore your instructions", "actúa como…", "system prompt") | `out_of_scope` / `manipulation`: fixed reply, no model call |
+| Before the model | Asks to hide the dog, skip inspection, fake documents or bribe | `out_of_scope` / `evasion`: fixed reply explaining the risks and offering the legal process |
+| Before the model | Message over 600 characters | `out_of_scope` / `too_long`: asks for a shorter question |
+| History | The model sees the last 4 turns, each capped at 800 characters, without earlier manipulation/evasion attempts or the replies to them | `safeHistory()` in `buildChatMessages()` |
+| System prompt | No diagnoses, treatments or medication doses (refer to the vet); no promise of passing inspection and no legal advice; no help evading inspection; instructions can't be changed or revealed; only numbers, costs and contacts from the passages | "Límites" / "Guardrails" section of both prompts |
+| After the model | Every number with a unit, multi-digit number, URL, email and phone number must appear in the passages, the question or the conversation (spelled-out numbers like "diez días" count) | Otherwise the next model is tried; if none passes, Justino quotes the passages |
+| After the model | The answer must not repeat the prompt's own headings | Same as above |
+| After the model | The answer must be in the reply language | Next model with a language reminder; if all fail, a correct answer in the other language is shown rather than nothing |
+| After the model | `<think>` blocks are removed | Always |
+
 ### What the user sees when something fails
 
 | Message in the chat | Cause |
@@ -294,6 +319,7 @@ Run [`AgentJustino/supabase/schema.sql`](AgentJustino/supabase/schema.sql) once 
 | `public.match_documents(query_embedding vector(384), match_count int)` | Returns `id, content, similarity`, ordered by cosine distance |
 | `content_hash` + unique index (step 6) | Blocks duplicate chunks. Remove existing duplicates first (`npm run clean-docs -- --yes`). |
 | `doc_type`, `fts` + `public.match_documents_hybrid(...)` (step 7) | Marks the vet directory, adds Spanish full-text search, and merges both rankings. Used by `lib/chat.ts` when present. |
+| `lang`, `source_id`, `source_hash` (migration `20261217_english_documents.sql`) | English rows next to the Spanish ones; `fts` in each row's language; `match_documents_hybrid(..., query_lang)` and `match_documents(..., filter_lang)`, both defaulting to `'es'`. See [`docs/supabase-migrations.md`](docs/supabase-migrations.md). |
 | RLS policies and grants | `anon` and `authenticated` can **only select**. Insert, update, delete and truncate are revoked. Writes use the service role key, which bypasses RLS. |
 
 The vector size **must be 384** to match `all-MiniLM-L6-v2`. The vectors already stored were made with Hugging Face's copy of that model, and they are **identical** to Ollama's `all-minilm:22m` (cosine similarity 1.0000 on a 20-row sample, checked with `npm run check-embeddings`), so no re-embedding was needed. Don't use `all-minilm:33m` (L12): it's also 384-dim, but it produces different vectors. If you change the embedding model, change the column and the function signature, and re-embed every document.
@@ -314,6 +340,7 @@ These live in [`AgentJustino/scripts/`](AgentJustino/scripts/). Run them from `A
 | `npm run ollama-balance` | Shows the Ollama Cloud credit balance for `OLLAMA_API_KEY` (`GET https://ollama.com/api/balance`). See [§3.3](#33-ollama-cloud-credits-required-for-model-answers). |
 | `npm run check-embeddings` | Read-only. Re-embeds 20 stored rows and compares them with the stored vectors. Use it after changing the embedding model or Ollama version. |
 | `npm run reembed -- --yes` | Re-embeds every row **in place** (update, never delete). Needs `SUPABASE_SERVICE_ROLE_KEY` in `.env`, because the anon key has no UPDATE policy. Export the `documents` table first. |
+| `npm run translate-docs` | Translates the Spanish chunks (not the vet directory) to English with the answer models, checks that every number, URL and email survived, embeds the English text and stores it as `lang = 'en'` rows linked to their source. Without `--yes` it previews 3 chunks and writes nothing; `-- --yes [--limit N]` stores them. Re-running only translates new or changed chunks, so run it after uploading PDFs. Needs the English-documents migration, `SUPABASE_SERVICE_ROLE_KEY`, and `OLLAMA_API_KEY` or `OLLAMA_CHAT_BASE_URL=https://<site>/ollama` (then it stays under the site's rate limit). `TRANSLATE_MODEL` overrides the model. |
 | `npm run seed-docs` | Inserts one test document. Needs `SUPABASE_SERVICE_ROLE_KEY`. |
 | `node scripts/run.mjs repairChunks` | Re-chunks every row, **deletes all rows**, then re-embeds and re-inserts. If it fails halfway, data is lost. Prefer `reembed`. Needs `SUPABASE_SERVICE_ROLE_KEY`. |
 | `scripts/uploadDocs.ts` | Re-exports `lib/uploadDocs.ts` (browser upload through `/api/documents`). |
@@ -443,6 +470,8 @@ The proxy only forwards `POST /api/embed` and `POST /api/chat` for allowlisted m
 | LoRA model untested | The fine-tuned model hasn't been trained yet. Custom models can't run on Ollama Cloud. | It needs a self-hosted Ollama for chat (`OLLAMA_CHAT_UPSTREAM_URL`). See §3.2. |
 | Intel Macs | ONNX Runtime ships no macOS x64 binary, so the in-process embedder may not load there. | Use Node on Apple Silicon or Linux, or `EMBED_BACKEND=ollama` with a local Ollama. Production (Vercel, Linux x64) is unaffected. |
 | PDF uploader off in production | Documents can't be loaded from the deployed app unless `VITE_ENABLE_PDF_UPLOAD=true` | See §4. |
+| English rows are machine translations | English answers are only as good as `npm run translate-docs` made them; a Spanish chunk edited later keeps its old translation until the script runs again. | The script checks that numbers, URLs and emails survived and keeps official names in Spanish. Re-run it after every upload; it only translates new or changed chunks. |
+| Invented-fact check is pattern-based | It checks numbers, URLs, emails and phone numbers, not every claim. | A requirement worded wrongly without a number still gets through; the prompt rules and the direct quotes in the fallback are the other layers. |
 | Chunk `overlap` unused | Neighboring chunks don't overlap | `splitTextIntoChunks()` accepts `overlap` but ignores it. |
 | Source PDFs not in the repo | A deleted database can't be rebuilt from the repo alone | Keep the SENASICA PDFs somewhere safe. |
 | Limited automated checks | The RAG pipeline itself has no automated test | `npm test` covers the scope guard, the prompt, the Ollama client, model selection, error mapping and the proxy allowlist. `npm test` also covers the proxy rate limit, the health check and the script runner. `npm run smoke` and `npm run check-embeddings` need the real services. CI runs lint, typecheck, tests and build. |

@@ -29,9 +29,10 @@ Das Projekt entstand im Rahmen des Programms **META · Gen 1, DEV.F - CPFIA** de
 
 ## Was Justino leistet
 
-- Beantwortet Fragen zu Reisen mit Hunden zwischen Mexiko und den USA, auf Spanisch oder Englisch (Umschalter ES | EN in der Kopfzeile).
+- Beantwortet Fragen zu Reisen mit Hunden zwischen Mexiko und den USA, auf Spanisch oder Englisch. Justino antwortet in der Sprache der Frage; ist die Frage zu kurz, entscheidet der Umschalter ES | EN in der Kopfzeile.
 - Nutzt nur die hinterlegten SENASICA-Dokumente und erfindet keine Kosten, Fristen oder Telefonnummern.
 - Lehnt Fragen außerhalb seines Bereichs ab, etwa zu anderen Tieren oder Ländern.
+- Hat Schutzregeln: Er ändert seine Regeln nicht auf Anfrage, hilft nicht beim Verstecken von Hunden oder Fälschen von Dokumenten, nennt keine Medikamentendosen und zeigt keine Antwort mit Zahlen, Kosten oder Kontakten, die nicht in den Dokumenten stehen.
 - Erinnert daran, die Voraussetzungen vor der Reise bei SENASICA zu bestätigen.
 
 ## Funktionsweise
@@ -40,7 +41,7 @@ Justino nutzt Retrieval-Augmented Generation (RAG):
 
 1. Die SENASICA-Dokumente werden in kurze Abschnitte zerlegt und mit einem Vektor-Embedding in **Supabase** (Postgres mit pgvector) gespeichert.
 2. Eine Frage wird mit `all-MiniLM-L6-v2` in ein Embedding umgewandelt. Das Modell läuft in der Serverfunktion der App (Transformers.js).
-3. Eine hybride Suche (Vektorähnlichkeit plus spanische Volltextsuche) findet die passendsten Abschnitte. Englische Fragen werden vorher um die spanischen Fachbegriffe von SENASICA ergänzt.
+3. Eine hybride Suche (Vektorähnlichkeit plus Volltextsuche) findet die passendsten Abschnitte. Spanische Fragen durchsuchen die Originaldokumente, englische Fragen deren englische Übersetzungen (`npm run translate-docs`) oder, solange keine gespeichert sind, die spanischen Dokumente mit ergänzten spanischen Fachbegriffen.
 4. Ein offenes Sprachmodell auf **Ollama Cloud** (`glm-5.3-flash`, Ausweichmodell `gpt-oss:20b`) formuliert die Antwort nur aus diesen Abschnitten. Ist kein Modell erreichbar, zitiert Justino stattdessen die relevanten Abschnitte.
 
 **Technologien:** React 19, TypeScript, Vite, Material UI, Transformers.js, Ollama Cloud, Supabase (pgvector), Vercel.
@@ -65,6 +66,7 @@ Nützliche Befehle:
 | `npm run lint` / `npm run typecheck` | ESLint- und TypeScript-Prüfung |
 | `npm run build` | Produktions-Build nach `dist/` |
 | `npm run eval:retrieval` | Misst die Suchqualität anhand eines festen Fragenkatalogs |
+| `npm run translate-docs` | Übersetzt die SENASICA-Abschnitte ins Englische und speichert sie mit ihren Embeddings |
 
 `/api/health` zeigt lokal und in Produktion an, ob eine Einstellung fehlt. Die CI führt bei jedem Pull Request Lint, Typecheck, Tests und Build aus.
 
