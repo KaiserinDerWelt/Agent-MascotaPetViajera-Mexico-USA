@@ -6,6 +6,8 @@ import { allowedModels, embedBackend, isOllamaCloud, resolveUpstream, type Proxy
 export type HealthEnv = ProxyEnv & {
   VITE_SUPABASE_URL?: string;
   VITE_SUPABASE_ANON_KEY?: string;
+  SUPABASE_URL?: string;
+  SUPABASE_ANON_KEY?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
   DOCS_ADMIN_TOKEN?: string;
 };
@@ -26,9 +28,9 @@ function set(value: string | undefined): boolean {
 }
 
 async function checkSupabase(env: HealthEnv, fetchImpl: FetchLike): Promise<Check> {
-  const url = env.VITE_SUPABASE_URL?.trim().replace(/\/+$/, "");
-  const key = env.VITE_SUPABASE_ANON_KEY?.trim();
-  if (!url || !key) return { ok: false, detail: "Falta VITE_SUPABASE_URL o VITE_SUPABASE_ANON_KEY" };
+  const url = (env.VITE_SUPABASE_URL?.trim() || env.SUPABASE_URL?.trim())?.replace(/\/+$/, "");
+  const key = env.VITE_SUPABASE_ANON_KEY?.trim() || env.SUPABASE_ANON_KEY?.trim();
+  if (!url || !key) return { ok: false, detail: "Falta SUPABASE_URL o SUPABASE_ANON_KEY" };
 
   const started = Date.now();
   try {

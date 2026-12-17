@@ -75,6 +75,14 @@ function healthDevApi(env: HealthEnv): Plugin {
 export default defineConfig(({ mode }) => {
   // '' prefix: also load non-VITE_ variables (OLLAMA_API_KEY) for server-side use only.
   const env = loadEnv(mode, process.cwd(), '')
+  // The Supabase URL and anon key are public by design (the anon key is read-only, see
+  // supabase/schema.sql), but Vercel refuses to save a variable with a public framework prefix
+  // when it looks like a secret. So SUPABASE_URL / SUPABASE_ANON_KEY are accepted too and copied
+  // to the VITE_ names before Vite builds import.meta.env.
+  for (const name of ['SUPABASE_URL', 'SUPABASE_ANON_KEY']) {
+    const value = env[`VITE_${name}`] || env[name]
+    if (value && !process.env[`VITE_${name}`]) process.env[`VITE_${name}`] = value
+  }
   return {
     plugins: [
       react(),

@@ -37,7 +37,7 @@ test("503 when OLLAMA_API_KEY is missing, Supabase is unset, empty or down", asy
   assert.match(noKey.checks.chat.detail, /OLLAMA_API_KEY/);
 
   const noSupabase = await healthReport({ OLLAMA_API_KEY: "k" }, fetchRows([]));
-  assert.match(noSupabase.checks.supabase.detail, /VITE_SUPABASE_URL/);
+  assert.match(noSupabase.checks.supabase.detail, /SUPABASE_URL/);
 
   const empty = await healthReport({ ...SUPABASE, OLLAMA_API_KEY: "k" }, fetchRows([]));
   assert.match(empty.checks.supabase.detail, /vacía/);
@@ -66,4 +66,11 @@ test("EMBED_BACKEND=ollama needs an upstream; a self-hosted chat upstream needs 
 test("only GET is allowed", async () => {
   const response = await handleHealth(new Request("http://x/api/health", { method: "POST" }), SUPABASE);
   assert.equal(response.status, 405);
+});
+
+test("accepts SUPABASE_URL / SUPABASE_ANON_KEY without the VITE_ prefix", async () => {
+  const urls: string[] = [];
+  const report = await healthReport({ SUPABASE_URL: "https://plain.test", SUPABASE_ANON_KEY: "anon", OLLAMA_API_KEY: "k" }, fetchRows([{ id: 1 }], 200, urls));
+  assert.equal(report.checks.supabase.ok, true);
+  assert.equal(urls[0], "https://plain.test/rest/v1/documents?select=id&limit=1");
 });

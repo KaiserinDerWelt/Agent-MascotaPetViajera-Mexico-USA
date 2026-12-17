@@ -51,7 +51,7 @@ Requisitos: **Node.js 22.18 o más reciente** (se recomienda 24; `nvm install &&
 
 ```bash
 cd AgentJustino
-cp .env.example .env   # llena VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY y OLLAMA_API_KEY
+cp .env.example .env   # llena SUPABASE_URL, SUPABASE_ANON_KEY y OLLAMA_API_KEY
 npm install
 npm run smoke          # revisa que los modelos de embeddings y de respuesta funcionen
 npm run dev            # http://localhost:5173/

@@ -326,8 +326,8 @@ Create `AgentJustino/.env`. It's ignored by git, so never commit it.
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `VITE_SUPABASE_URL` | Yes | `https://<project-ref>.supabase.co` |
-| `VITE_SUPABASE_ANON_KEY` | Yes | Supabase **anon public** key. Never use the `service_role` key here. |
+| `SUPABASE_URL` | Yes | `https://<project-ref>.supabase.co`. `VITE_SUPABASE_URL` also works. |
+| `SUPABASE_ANON_KEY` | Yes | Supabase **anon / publishable** key. Never use the `service_role` key here. `VITE_SUPABASE_ANON_KEY` also works. Both values are public by design: `vite.config.ts` copies them into the browser bundle as `VITE_SUPABASE_*`. The plain names exist because Vercel refuses to save a `VITE_` variable whose value looks like a key. |
 | `VITE_OLLAMA_BASE_URL` | No | Base path the browser calls. Default `/ollama`. Leave it unset in dev and prod. |
 | `VITE_OLLAMA_EMBED_MODEL` | No | Embedding model. Default `all-minilm:22m`. **Must produce 384 dimensions.** |
 | `OLLAMA_API_KEY` | Yes | Ollama Cloud API key (ollama.com → Settings → API keys). The account needs usage credits ([§3.3](#33-ollama-cloud-credits-required-for-model-answers)). **Server-side only**: read by the Vite dev proxy, `api/ollama.ts` and scripts. **Never** prefix it with `VITE_`. |
@@ -395,7 +395,7 @@ CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs lint, typecheck
 
 #### Go-live checklist
 
-1. Vercel → Settings → Environment Variables (Production): `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `OLLAMA_API_KEY`. Optional: `SUPABASE_SERVICE_ROLE_KEY` + `DOCS_ADMIN_TOKEN` (uploads), `OLLAMA_RATE_LIMIT_PER_MINUTE`. Remove the old tunnel variables (`OLLAMA_EMBED_UPSTREAM_URL`, `OLLAMA_UPSTREAM_URL`, `OLLAMA_UPSTREAM_TOKEN`) unless you set `EMBED_BACKEND=ollama`.
+1. Vercel → Settings → Environment Variables (Production): `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `OLLAMA_API_KEY`. Optional: `SUPABASE_SERVICE_ROLE_KEY` + `DOCS_ADMIN_TOKEN` (uploads), `OLLAMA_RATE_LIMIT_PER_MINUTE`. Remove the old tunnel variables (`OLLAMA_EMBED_UPSTREAM_URL`, `OLLAMA_UPSTREAM_URL`, `OLLAMA_UPSTREAM_TOKEN`) unless you set `EMBED_BACKEND=ollama`.
 2. Ollama Cloud: the account that owns the key has credits (`npm run ollama-balance`).
 3. Supabase: the write lockdown migration from §5 has been run once.
 4. Locally: `npm run check-embeddings` prints ✅. If not, export `documents` and run `npm run reembed -- --yes`.
