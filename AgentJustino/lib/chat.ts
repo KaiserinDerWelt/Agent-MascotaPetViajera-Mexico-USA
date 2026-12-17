@@ -6,6 +6,7 @@ import { classifyQuery, scopeReply, SCOPE_REPLIES_BY_LANG, type HistoryTurn, typ
 import { buildChatMessages, type ChatMessage } from "./prompt.ts";
 import { bridgeQuery } from "./queryBridge.ts";
 import { DEFAULT_LANG, detectLang, replyLang, type Lang } from "./language.ts";
+import { leaksInstructions, stripThinking, ungroundedFacts } from "./guardrails.ts";
 import { expandQuery, isDirectoryChunk, keywordQuery, keywordTokens, wantsDirectory } from "./searchTerms.ts";
 
 // ---------------------------------------------------------------------------
@@ -150,7 +151,7 @@ function formatContext(matches: RankableMatch[]): string {
 
 /** Light cleanup that keeps line breaks, so lists of requirements still render as lists. */
 function cleanModelAnswer(answer: string): string {
-  return answer
+  return stripThinking(answer)
     .replace(/^\s*(respuesta|answer|justino)\s*[:-]\s*/i, "")
     .replace(/\b(seg[uú]n|de acuerdo con|con base en)\s+(el|la)\s+(contexto|informaci[oó]n de referencia)\s*[,:]?\s*/gi, "")
     .replace(/\b(according to|based on)\s+the\s+(context|reference information|provided documents)\s*[,:]?\s*/gi, "")
@@ -353,14 +354,23 @@ export const FAILURE_MESSAGES_BY_LANG: Record<Lang, Record<FailureKind, string>>
 // Model call
 // ---------------------------------------------------------------------------
 
-/** Why a model answer was not used as is. */
-export type AnswerIssue = "wrong_language";
+/** Why a model answer was not used as is (lib/guardrails.ts). */
+export type AnswerIssue = "wrong_language" | "ungrounded" | "leak";
 
-/** Problems with one model answer. Empty = the answer can be shown. */
-export function answerIssues(answer: string, lang: Lang): AnswerIssue[] {
+/**
+ * Problems with one model answer. Empty = the answer can be shown.
+ * sources: everything the model was given besides its instructions (passages, question, conversation).
+ */
+export function answerIssues(answer: string, lang: Lang, sources: string[] = []): AnswerIssue[] {
   const issues: AnswerIssue[] = [];
   const written = detectLang(answer);
   if (written && written !== lang) issues.push("wrong_language");
+  const invented = ungroundedFacts(answer, sources);
+  if (invented.length) {
+    console.warn("Answer has facts not found in the passages:", invented.join(", "));
+    issues.push("ungrounded");
+  }
+  if (leaksInstructions(answer)) issues.push("leak");
   return issues;
 }
 
@@ -375,11 +385,13 @@ type ModelAnswer = { answer: string; model: string; issues: AnswerIssue[] };
 /**
  * Asks each answer model once, in order, and returns the first answer without issues.
  * When every answer has an issue, returns the first one with only a language issue (a
- * correct answer in the wrong language beats quoting raw passages), or null.
+ * correct answer in the wrong language beats quoting raw passages), or null: then Justino
+ * quotes the passages instead of showing invented facts or his instructions.
  */
 async function generateModelAnswer(messages: ChatMessage[], lang: Lang): Promise<ModelAnswer | null> {
   const timeoutMs = getModelTimeoutMs();
   const rejected: ModelAnswer[] = [];
+  const sources = messages.filter((message) => message.role !== "system").map((message) => message.content);
   let chat = messages;
 
   for (const model of getAnswerModels()) {
@@ -399,7 +411,7 @@ async function generateModelAnswer(messages: ChatMessage[], lang: Lang): Promise
         console.warn(`Ollama chat for ${model} returned an empty answer`);
         continue;
       }
-      const issues = answerIssues(answer, lang);
+      const issues = answerIssues(answer, lang, sources);
       if (!issues.length) return { answer, model, issues };
 
       console.warn(`Answer from ${model} not used as is:`, issues.join(", "));

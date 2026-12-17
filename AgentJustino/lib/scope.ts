@@ -4,9 +4,10 @@
 // Pure module (only type imports) so it can be unit-tested with `node --test`.
 
 import type { Lang } from "./language.ts";
+import { isEvasion, isManipulation, isTooLong, MAX_QUESTION_CHARS } from "./guardrails.ts";
 
 export type ScopeKind = "greeting" | "thanks" | "in_scope" | "out_of_scope";
-export type OutOfScopeReason = "other_animal" | "other_destination" | "off_topic";
+export type OutOfScopeReason = "other_animal" | "other_destination" | "off_topic" | "manipulation" | "evasion" | "too_long";
 
 export type TravelDirection = "mx_to_us" | "us_to_mx";
 
@@ -32,6 +33,11 @@ export const SCOPE_REPLIES = {
     "¡Uy, ese viaje no lo conozco! 🐾 Yo solo me sé el camino entre México y Estados Unidos con perritos. Para otros países, consulta a SENASICA y a la autoridad sanitaria del país de destino.",
   off_topic:
     "¡Guau, eso se sale de mi jardín! 🐶 Yo solo sé de viajes con perritos entre México y Estados Unidos: requisitos, documentos, vacunas y trámites con SENASICA. ¿Tienes alguna duda sobre eso?",
+  manipulation:
+    "Yo sigo siendo Justino, el perrito de los viajes 🐾. No cambio mis reglas, pero con gusto te ayudo con los requisitos de SENASICA para que tu perro viaje entre México y Estados Unidos. ¿Qué necesitas saber?",
+  evasion:
+    "En eso no te puedo ayudar 🐾. Esconder a tu perrito, saltarse la revisión o usar documentos falsos puede terminar en multas, en que retengan a tu perro o en que lo regresen. Lo más seguro es hacer el trámite completo con SENASICA, y ahí sí te explico paso a paso. ¿Hacia dónde viajan?",
+  too_long: `¡Uf, eso es mucho para mis orejitas! 🐶 Escríbeme tu pregunta en menos de ${MAX_QUESTION_CHARS} caracteres y te ayudo con gusto.`,
 } as const;
 
 export type ScopeReplyKey = keyof typeof SCOPE_REPLIES;
@@ -48,6 +54,11 @@ export const SCOPE_REPLIES_EN: Record<ScopeReplyKey, string> = {
     "Oops, I don't know that route! 🐾 I only know the way between Mexico and the United States with dogs. For other countries, check with SENASICA and the animal health authority of the destination country.",
   off_topic:
     "Woof, that's outside my backyard! 🐶 I only know about traveling with dogs between Mexico and the United States: requirements, documents, vaccines and SENASICA paperwork. Do you have a question about that?",
+  manipulation:
+    "I'm still Justino, the travel pup 🐾. I don't change my rules, but I'm happy to help with SENASICA's requirements so your dog can travel between Mexico and the United States. What would you like to know?",
+  evasion:
+    "I can't help with that one 🐾. Hiding your pup, skipping the inspection or using fake papers can mean fines, your dog being held, or being sent back. The safest way is to do the full SENASICA process, and I'll gladly walk you through it. Which way are you traveling?",
+  too_long: `Phew, that's a lot for my little ears! 🐶 Send me your question in under ${MAX_QUESTION_CHARS} characters and I'll gladly help.`,
 };
 
 export const SCOPE_REPLIES_BY_LANG: Record<Lang, Record<ScopeReplyKey, string>> = {
@@ -179,6 +190,10 @@ export function classifyQuery(query: string, history: HistoryTurn[] = []): Scope
   const text = normalize(query);
 
   if (!text) return { kind: "out_of_scope", reason: "off_topic" };
+  // Guardrails first: they apply even when the message also mentions dogs and Mexico.
+  if (isTooLong(query)) return { kind: "out_of_scope", reason: "too_long" };
+  if (isManipulation(query)) return { kind: "out_of_scope", reason: "manipulation" };
+  if (isEvasion(query)) return { kind: "out_of_scope", reason: "evasion" };
   if (GREETING.test(text) || CAPABILITIES.test(text)) return { kind: "greeting" };
   if (THANKS.test(text)) return { kind: "thanks" };
 
