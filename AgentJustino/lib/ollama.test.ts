@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { OllamaError, ollamaChat, ollamaEmbed } from "./ollama.ts";
 import { allowedModels, handleOllamaProxy, rateLimitPerMinute, rateLimitRetryAfter, resetRateLimits } from "./ollamaProxy.ts";
-import { classifyFailure, FAILURE_MESSAGES, getAnswerModels } from "./chat.ts";
+import { classifyFailure, FAILURE_MESSAGES, getAnswerModels, thinkSetting } from "./chat.ts";
 
 type Call = { url: string; init?: RequestInit };
 
@@ -129,6 +129,11 @@ test("answer models: primary, then fallbacks, capped and deduped", () => {
   } finally {
     process.env = saved;
   }
+});
+
+test("thinking is off (glm) or low (gpt-oss), so it can't eat the answer budget", () => {
+  assert.equal(thinkSetting("glm-5.3-flash"), false);
+  assert.equal(thinkSetting("gpt-oss:20b"), "low");
 });
 
 test("failures map to user-facing messages without vendor names", () => {
