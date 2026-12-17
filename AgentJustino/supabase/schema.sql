@@ -148,3 +148,8 @@ as $$
 $$;
 
 grant execute on function public.match_documents_hybrid(text, vector, int, boolean, int) to anon, authenticated;
+
+-- 8) English rows (added 2026-12-17): see supabase/migrations/20261217_english_documents.sql.
+--    It adds lang / source_id / source_hash, makes fts language-aware and gives
+--    match_documents_hybrid (query_lang) and match_documents (filter_lang) a language parameter.
+--    Run that file after this one; scripts/translateDocs.ts then fills in the English rows.

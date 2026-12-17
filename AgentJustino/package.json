@@ -17,7 +17,8 @@
     "ollama-balance": "node scripts/run.mjs ollamaBalance",
     "eval:retrieval": "node scripts/run.mjs evalRetrieval",
     "clean-docs": "node scripts/run.mjs cleanDocuments",
-    "reingest-pages": "node scripts/run.mjs reingestPages"
+    "reingest-pages": "node scripts/run.mjs reingestPages",
+    "translate-docs": "node scripts/run.mjs translateDocs"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
