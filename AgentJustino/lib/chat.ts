@@ -27,6 +27,8 @@ const RRF_K = 10;
 /** Generous enough for a self-hosted CPU model too (cold loads are slow). */
 const DEFAULT_MODEL_TIMEOUT_MS = 60000;
 const NUM_CTX = 4096;
+/** Output budget per answer. Same as the proxy's cap (MAX_PREDICT in lib/ollamaProxy.ts). */
+const ANSWER_MAX_TOKENS = 512;
 
 function readList(name: string): string[] | undefined {
   const raw = readEnv(name);
@@ -47,6 +49,16 @@ export function getAnswerModels(): string[] {
   const maxCalls = Math.max(1, Number.parseInt(readEnv("VITE_LLM_MAX_MODEL_CALLS"), 10) || 2);
 
   return [...new Set([primary, ...fallbacks])].slice(0, maxCalls);
+}
+
+/**
+ * Thinking setting per model. Both cloud models are reasoning models: left at their default they
+ * spend the token budget on hidden "thinking" and return an empty or cut-off answer, which sent
+ * Justino to the evidence fallback ("modelo no disponible"). glm turns thinking off with false;
+ * gpt-oss can't turn it off, so it gets the lowest level.
+ */
+export function thinkSetting(model: string): false | "low" {
+  return /^gpt-oss/i.test(model) ? "low" : false;
 }
 
 function getModelTimeoutMs(): number {
@@ -327,7 +339,8 @@ async function generateModelAnswer(messages: ChatMessage[]): Promise<{ answer: s
     try {
       const raw = await ollamaChat(messages, {
         model,
-        maxTokens: 320,
+        think: thinkSetting(model),
+        maxTokens: ANSWER_MAX_TOKENS,
         temperature: 0.3,
         topP: 0.9,
         numCtx: NUM_CTX,
@@ -336,6 +349,7 @@ async function generateModelAnswer(messages: ChatMessage[]): Promise<{ answer: s
 
       const answer = cleanModelAnswer(raw);
       if (answer) return { answer, model };
+      console.warn(`Ollama chat for ${model} returned an empty answer`);
     } catch (error) {
       const kind = error instanceof OllamaError ? error.kind : "unknown";
       console.warn(`Ollama chat failed for ${model} (${kind}):`, error instanceof Error ? error.message : error);
