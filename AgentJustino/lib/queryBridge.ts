@@ -8,6 +8,7 @@
 // Rule: add terms for general wording, never to fit one eval question; keep entries generic.
 
 import { normalizeText } from "./searchTerms.ts";
+import { detectLang } from "./language.ts";
 
 /** English pattern (on lowercase, accent-free text) → Spanish document wording. Order = output order. */
 const EN_TO_ES: Array<[RegExp, string]> = [
@@ -68,16 +69,9 @@ const EN_TO_ES: Array<[RegExp, string]> = [
   [/\b(medicin\w*|medication\w*|drugs?)\b/, "medicamentos"],
 ];
 
-/** Common English words: when there are enough of them, the question is treated as English. */
-const ENGLISH_HINTS = /\b(the|my|do|does|i|is|are|what|how|can|need|to|with|from|for|dog|dogs|puppy|into)\b/g;
-const SPANISH_HINTS = /\b(el|la|los|las|mi|que|como|necesito|para|con|desde|perro|perrito|puedo|debo|de)\b/g;
-
-/** Rough language check for one question: used when the UI language and the question differ. */
+/** Rough language check for one question: used to decide whether to add Spanish search terms. */
 export function looksEnglish(query: string): boolean {
-  const text = normalizeText(query);
-  const english = text.match(ENGLISH_HINTS)?.length ?? 0;
-  const spanish = text.match(SPANISH_HINTS)?.length ?? 0;
-  return english >= 2 && english > spanish;
+  return detectLang(query) === "en";
 }
 
 /** Spanish search terms for an English question ("" when nothing matched). */

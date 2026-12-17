@@ -5,7 +5,7 @@ import { OllamaError, ollamaChat, readEnv } from "./ollama.ts";
 import { classifyQuery, scopeReply, SCOPE_REPLIES_BY_LANG, type HistoryTurn, type ScopeDecision, type TravelDirection } from "./scope.ts";
 import { buildChatMessages, type ChatMessage } from "./prompt.ts";
 import { bridgeQuery } from "./queryBridge.ts";
-import { DEFAULT_LANG, type Lang } from "./language.ts";
+import { DEFAULT_LANG, detectLang, replyLang, type Lang } from "./language.ts";
 import { expandQuery, isDirectoryChunk, keywordQuery, keywordTokens, wantsDirectory } from "./searchTerms.ts";
 
 // ---------------------------------------------------------------------------
@@ -332,12 +332,38 @@ export const FAILURE_MESSAGES_BY_LANG: Record<Lang, Record<FailureKind, string>>
 // Model call
 // ---------------------------------------------------------------------------
 
-async function generateModelAnswer(messages: ChatMessage[]): Promise<{ answer: string; model: string } | null> {
+/** Why a model answer was not used as is. */
+export type AnswerIssue = "wrong_language";
+
+/** Problems with one model answer. Empty = the answer can be shown. */
+export function answerIssues(answer: string, lang: Lang): AnswerIssue[] {
+  const issues: AnswerIssue[] = [];
+  const written = detectLang(answer);
+  if (written && written !== lang) issues.push("wrong_language");
+  return issues;
+}
+
+/** Added to the chat when the model before answered in the wrong language. */
+const LANGUAGE_REMINDER: Record<Lang, string> = {
+  es: "Recuerda: responde solo en español.",
+  en: "Reminder: answer only in English. Translate the Spanish reference information; keep only official document names in Spanish.",
+};
+
+type ModelAnswer = { answer: string; model: string; issues: AnswerIssue[] };
+
+/**
+ * Asks each answer model once, in order, and returns the first answer without issues.
+ * When every answer has an issue, returns the first one with only a language issue (a
+ * correct answer in the wrong language beats quoting raw passages), or null.
+ */
+async function generateModelAnswer(messages: ChatMessage[], lang: Lang): Promise<ModelAnswer | null> {
   const timeoutMs = getModelTimeoutMs();
+  const rejected: ModelAnswer[] = [];
+  let chat = messages;
 
   for (const model of getAnswerModels()) {
     try {
-      const raw = await ollamaChat(messages, {
+      const raw = await ollamaChat(chat, {
         model,
         think: thinkSetting(model),
         maxTokens: ANSWER_MAX_TOKENS,
@@ -348,8 +374,19 @@ async function generateModelAnswer(messages: ChatMessage[]): Promise<{ answer: s
       });
 
       const answer = cleanModelAnswer(raw);
-      if (answer) return { answer, model };
-      console.warn(`Ollama chat for ${model} returned an empty answer`);
+      if (!answer) {
+        console.warn(`Ollama chat for ${model} returned an empty answer`);
+        continue;
+      }
+      const issues = answerIssues(answer, lang);
+      if (!issues.length) return { answer, model, issues };
+
+      console.warn(`Answer from ${model} not used as is:`, issues.join(", "));
+      rejected.push({ answer, model, issues });
+      if (issues.includes("wrong_language")) {
+        const last = chat[chat.length - 1];
+        chat = [...chat.slice(0, -1), { ...last, content: `${last.content}\n\n${LANGUAGE_REMINDER[lang]}` }];
+      }
     } catch (error) {
       const kind = error instanceof OllamaError ? error.kind : "unknown";
       console.warn(`Ollama chat failed for ${model} (${kind}):`, error instanceof Error ? error.message : error);
@@ -358,7 +395,7 @@ async function generateModelAnswer(messages: ChatMessage[]): Promise<{ answer: s
     }
   }
 
-  return null;
+  return rejected.find((candidate) => candidate.issues.every((issue) => issue === "wrong_language")) ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -429,13 +466,16 @@ export function rankContext(retrievalQuery: string, hits: RankableMatch[]): { ma
 }
 
 export type AnswerOptions = {
-  /** Language of Justino's reply. Default "es". Retrieval always searches the Spanish documents. */
+  /**
+   * The ES|EN switch. Default "es". Justino replies in the language the question is written in,
+   * and uses this only when the question is too short or mixed to tell (lib/language.ts).
+   */
   lang?: Lang;
 };
 
 export async function answerQueryWithMetadata(query: string, history: HistoryTurn[] = [], options: AnswerOptions = {}): Promise<AnswerQueryResult> {
   const cleanedQuery = query.trim();
-  const lang = options.lang ?? DEFAULT_LANG;
+  const lang = replyLang(cleanedQuery, options.lang ?? DEFAULT_LANG);
   const failures = FAILURE_MESSAGES_BY_LANG[lang];
 
   if (!cleanedQuery) {
@@ -486,7 +526,7 @@ export async function answerQueryWithMetadata(query: string, history: HistoryTur
     const messages = buildChatMessages(formatContext(rankedMatches), scope.direction && scope.followUp ? retrievalQuery : cleanedQuery, history, lang);
 
     // Model errors are non-fatal: without a model we still answer from the retrieved documents.
-    const modelResult = await generateModelAnswer(messages);
+    const modelResult = await generateModelAnswer(messages, lang);
 
     if (modelResult) {
       const isRefusal = SCOPE_REPLY_SET.has(modelResult.answer);
